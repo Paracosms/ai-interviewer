@@ -6,8 +6,10 @@
   const MAX_CODE_LENGTH = 50000;
   const CODE_DEBOUNCE_MS = 1200;
   const PROBLEM_RETRY_MS = 1000;
-  const DESCRIPTION_NOT_DETECTED_MESSAGE = "The LeetCode problem description was not detected. The interview was not started.";
-  const EDITOR_NOT_DETECTED_MESSAGE = "LeetCode editor model was not detected. Reload the problem page and try again.";
+  const isNeetCode = window.location.href.startsWith("https://neetcode.io/");
+  const siteName = isNeetCode ? "NeetCode" : "LeetCode";
+  const DESCRIPTION_NOT_DETECTED_MESSAGE = `The ${siteName} problem description was not detected. The interview was not started.`;
+  const EDITOR_NOT_DETECTED_MESSAGE = `${siteName} editor model was not detected. Reload the problem page and try again.`;
 
   const TITLE_SELECTORS = [
     "[data-cy='question-title']",
@@ -72,6 +74,9 @@
   }
 
   function extractTitle() {
+    if (isNeetCode) {
+      return firstVisibleText(["app-prompt h1.problem-title"]);
+    }
     const visibleTitle = firstVisibleText(TITLE_SELECTORS).replace(/^\d+\.\s*/, "");
     if (visibleTitle) {
       return visibleTitle;
@@ -85,13 +90,15 @@
   }
 
   function extractDescription() {
-    for (const selector of DESCRIPTION_SELECTORS) {
+    const selectors = isNeetCode ? ["app-prompt app-article .article-prose"] : DESCRIPTION_SELECTORS;
+    const excludedElements = "button, nav, header, svg, style, script, [aria-hidden='true'], [role='button']";
+    for (const selector of selectors) {
       const elements = typeof document.querySelectorAll === "function"
         ? document.querySelectorAll(selector)
         : [document.querySelector(selector)].filter(Boolean);
       for (const element of elements) {
         const clone = element.cloneNode(true);
-        clone.querySelectorAll("button, nav, header, svg, style, script, [aria-hidden='true'], [role='button']")
+        clone.querySelectorAll(isNeetCode ? `${excludedElements}, details` : excludedElements)
           .forEach((node) => node.remove());
         const text = normalizeText(clone.textContent);
         if (text.length >= 200) {
@@ -103,8 +110,7 @@
   }
 
   function extractProblemSlug() {
-    const source = window.location.pathname || window.location.href || "";
-    const match = source.match(/\/problems\/([^/?#]+)/);
+    const match = window.location.pathname.match(/^\/problems\/([^/?#]+)/);
     return match ? decodeURIComponent(match[1]) : "";
   }
 
@@ -127,30 +133,36 @@
 
   function setPageState(error = null) {
     const problemSlug = extractProblemSlug();
+    const isQuestionTab = !isNeetCode || /^\/problems\/[^/]+\/question\/?$/.test(window.location.pathname);
     if (problemSlug !== cachedProblemSlug) {
       cachedProblemSlug = problemSlug;
       cachedProblemTitle = "";
       cachedProblemText = "";
     }
-    if (!cachedProblemTitle || cachedProblemText.length < 200) {
+    if (problemSlug && isQuestionTab && (!cachedProblemTitle || cachedProblemText.length < 200)) {
       cachedProblemTitle = extractTitle();
-    }
-    if (cachedProblemText.length < 200) {
       cachedProblemText = extractDescription();
     }
     const title = cachedProblemTitle;
     const problemText = cachedProblemText;
     const detected = Boolean(
-      pageUrl.startsWith("https://leetcode.com/problems/") &&
       problemSlug &&
+      isQuestionTab &&
       title &&
       problemText.length >= 200 &&
       latestEditorDetected &&
       latestLanguage,
     );
-    const derivedError = !title || problemText.length < 200
-      ? DESCRIPTION_NOT_DETECTED_MESSAGE
-      : (!latestEditorDetected || !latestLanguage ? EDITOR_NOT_DETECTED_MESSAGE : null);
+    let derivedError = null;
+    if (!problemSlug) {
+      derivedError = `Open a ${siteName} practice problem to start an interview.`;
+    } else if (!isQuestionTab) {
+      derivedError = "Open the NeetCode Question tab to start an interview.";
+    } else if (!title || problemText.length < 200) {
+      derivedError = DESCRIPTION_NOT_DETECTED_MESSAGE;
+    } else if (!latestEditorDetected || !latestLanguage) {
+      derivedError = EDITOR_NOT_DETECTED_MESSAGE;
+    }
     const nextState = {
       protocolVersion: PROTOCOL_VERSION,
       pageUrl,
@@ -187,6 +199,7 @@
       return Promise.resolve({ ok: false, error: "Code synchronization paused." });
     }
     if (
+      !extractProblemSlug() ||
       !latestEditorDetected ||
       latestCode === null ||
       !latestLanguage ||
@@ -196,17 +209,19 @@
     }
     lastSentCode = latestCode;
     lastSentLanguage = latestLanguage;
+    const payload = {
+      protocolVersion: PROTOCOL_VERSION,
+      pageUrl,
+      language: latestLanguage,
+      code: latestCode,
+      codeVersion: latestCodeVersion,
+    };
     return browser.runtime.sendMessage({
       type: "CODE_UPDATE",
-      payload: {
-        protocolVersion: PROTOCOL_VERSION,
-        pageUrl,
-        language: latestLanguage,
-        code: latestCode,
-        codeVersion: latestCodeVersion,
-      },
+      payload,
     }).then((response) => {
-      if (response && response.httpStatus === 409) {
+      if (response?.httpStatus === 409 && payload.pageUrl === pageUrl && payload.code === lastSentCode
+          && payload.language === lastSentLanguage) {
         codeSyncPaused = true;
       }
       return response;
@@ -232,6 +247,9 @@
       return;
     }
     checkNavigation();
+    if (!extractProblemSlug()) {
+      return;
+    }
     if (message.type === "TYPING_ACTIVITY") {
       handleTypingActivity();
       return;
@@ -287,11 +305,11 @@
     cachedProblemSlug = "";
     cachedProblemTitle = "";
     cachedProblemText = "";
-    setPageState("Loading the new LeetCode problem.");
+    setPageState();
   }
 
   function checkNavigation() {
-    const prevMatch = String(pageUrl || "").match(/\/problems\/([^/?#]+)/);
+    const prevMatch = pageUrl.match(/^https:\/\/(?:leetcode\.com|neetcode\.io)\/problems\/([^/?#]+)/);
     const prevSlug = prevMatch ? decodeURIComponent(prevMatch[1]) : "";
     const currSlug = extractProblemSlug();
     const slugChanged = prevSlug !== currSlug || (!currSlug && window.location.href !== pageUrl);
@@ -303,6 +321,14 @@
   }
 
   browser.runtime.onMessage.addListener(async (message) => {
+    if (message?.type === "RESUME_CODE_SYNC") {
+      checkNavigation();
+      codeSyncPaused = false;
+      lastSentCode = null;
+      lastSentLanguage = null;
+      scheduleCodeUpdate();
+      return { ok: true };
+    }
     if (message?.type !== "REQUEST_PAGE_STATE") {
       return undefined;
     }

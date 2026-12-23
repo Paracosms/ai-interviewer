@@ -18,6 +18,7 @@ from .state import (
     InterviewStatus,
     ProblemChangedError,
     StateError,
+    problem_identity,
 )
 
 MAXIMUMS = {
@@ -152,6 +153,13 @@ def _optional_code_source_id(payload: Mapping[str, Any]) -> str | None:
     return value
 
 
+def _required_problem_url(payload: Mapping[str, Any]) -> str:
+    page_url = _required_text(payload, "pageUrl")
+    if problem_identity(page_url) is None:
+        raise ApiError("pageUrl must be an HTTPS problem URL from LeetCode or NeetCode.")
+    return page_url
+
+
 def validate_volume_payload(payload: Mapping[str, Any]) -> float:
     value = payload.get("volume")
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
@@ -167,9 +175,7 @@ def validate_start_payload(
     default_voice: str = DEFAULT_GEMINI_VOICE,
 ) -> dict[str, Any]:
     _require_protocol(payload)
-    page_url = _required_text(payload, "pageUrl")
-    if not page_url.startswith("https://leetcode.com/problems/"):
-        raise ApiError("pageUrl must be an HTTPS LeetCode problem URL.")
+    page_url = _required_problem_url(payload)
     problem_text = _required_text(payload, "problemText")
     if len(problem_text.strip()) < 200:
         raise ApiError("problemText must contain at least 200 characters.")
@@ -192,9 +198,7 @@ def validate_start_payload(
 
 def validate_code_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     _require_protocol(payload)
-    page_url = _required_text(payload, "pageUrl")
-    if not page_url.startswith("https://leetcode.com/problems/"):
-        raise ApiError("pageUrl must be an HTTPS LeetCode problem URL.")
+    page_url = _required_problem_url(payload)
     return {
         "protocolVersion": PROTOCOL_VERSION,
         "pageUrl": page_url,

@@ -4,30 +4,40 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function textElement(text, onClone = () => {}) {
+function textElement(text, onClone = () => {}, details = "") {
   return {
     textContent: text,
     cloneNode() {
       onClone();
       return {
-        textContent: text,
-        querySelectorAll() {
-          return [];
+        textContent: text + details,
+        querySelectorAll(selector) {
+          if (!details || !selector.split(", ").includes("details")) {
+            return [];
+          }
+          return [{ remove: () => { this.textContent = text; } }];
         },
       };
     },
   };
 }
 
-function loadContent({ title = "Two Sum", description = "", descriptionSelector = "data-track" } = {}) {
+function loadContent({
+  title = "Two Sum",
+  description = "",
+  descriptionSelector = "data-track",
+  details = "",
+  url = "https://leetcode.com/problems/two-sum/",
+  sendMessage = () => ({ ok: true }),
+} = {}) {
   const messages = [];
   const intervals = [];
   const timeouts = [];
   let descriptionCloneCount = 0;
   const window = {
     location: {
-      href: "https://leetcode.com/problems/two-sum/",
-      pathname: "/problems/two-sum/",
+      href: url,
+      pathname: new URL(url).pathname,
     },
     addEventListener(type, listener) {
       if (type === "message") {
@@ -37,11 +47,11 @@ function loadContent({ title = "Two Sum", description = "", descriptionSelector 
   };
   const titleElement = title ? textElement(title) : null;
   const descriptionElement = description
-    ? textElement(description, () => { descriptionCloneCount += 1; })
+    ? textElement(description, () => { descriptionCloneCount += 1; }, details)
     : null;
   const document = {
     querySelector(selector) {
-      if (selector.includes("question-title")) {
+      if (selector.includes("question-title") || selector === "app-prompt h1.problem-title") {
         return titleElement;
       }
       if (selector.includes(descriptionSelector)) {
@@ -78,7 +88,7 @@ function loadContent({ title = "Two Sum", description = "", descriptionSelector 
       },
       sendMessage(message) {
         messages.push(message);
-        return Promise.resolve({ ok: true });
+        return Promise.resolve(sendMessage(message));
       },
       onMessage: {
         addListener(listener) {
@@ -189,6 +199,57 @@ test("content script supports the data-key description container", async () => {
   const state = await latestPageState(harness);
   assert.equal(state.problemText, "Description text. ".repeat(20).trim());
   assert.equal(state.error, "LeetCode editor model was not detected. Reload the problem page and try again.");
+});
+
+test("NeetCode starts on the Question tab and excludes hints from the statement", async () => {
+  const question = "Question text, examples, and constraints. ".repeat(7);
+  const questionUrl = "https://neetcode.io/problems/two-integer-sum/question?list=neetcode150";
+  const harness = loadContent({
+    url: "https://neetcode.io/practice",
+    description: question,
+    descriptionSelector: "app-prompt app-article .article-prose",
+    details: "Hint: use a hash map.",
+  });
+  const snapshot = {
+    source: "leetcode-ai-interviewer-page-bridge",
+    protocolVersion: 1,
+    type: "CODE_SNAPSHOT",
+    payload: { code: "pass", language: "python", editorDetected: true, version: 1 },
+  };
+  harness.dispatch(snapshot);
+  assert.equal((await latestPageState(harness)).editorDetected, false);
+
+  harness.navigate(questionUrl, "/problems/two-integer-sum/question");
+  harness.dispatch(snapshot);
+  const state = await latestPageState(harness);
+  assert.equal(state.detected, true);
+  assert.equal(state.problemTitle, "Two Sum");
+  assert.equal(state.problemText, question.trim());
+  assert.equal(state.problemSlug, "two-integer-sum");
+  assert.equal(state.pageUrl, questionUrl);
+
+  harness.navigate("https://neetcode.io/problems/two-integer-sum/solution", "/problems/two-integer-sum/solution");
+  const solution = await latestPageState(harness);
+  assert.equal(solution.detected, false);
+  assert.match(solution.error, /NeetCode Question tab/);
+});
+
+test("a successful interview start resumes a previously paused editor", async () => {
+  const harness = loadContent({
+    description: "Description text. ".repeat(20),
+    sendMessage: () => ({ ok: false, httpStatus: 409 }),
+  });
+  harness.dispatch({
+    source: "leetcode-ai-interviewer-page-bridge",
+    protocolVersion: 1,
+    type: "CODE_SNAPSHOT",
+    payload: { code: "pass", language: "python", editorDetected: true, version: 1 },
+  });
+  harness.flushCodeDebounce();
+  await Promise.resolve();
+  await harness.requestPageState({ type: "RESUME_CODE_SYNC" });
+  harness.flushCodeDebounce();
+  assert.equal(harness.messages.filter(({ type }) => type === "CODE_UPDATE").length, 2);
 });
 
 test("content script treats an empty detected editor as valid code", async () => {

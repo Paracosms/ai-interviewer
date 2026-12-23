@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "LeetCode AI Interviewer",
-  "version": "0.1.10",
-  "description": "Connects a LeetCode problem and editor to a local AI interviewer host.",
+  "version": "0.1.11",
+  "description": "Connects LeetCode and NeetCode problems and editors to a local AI interviewer host.",
   "browser_specific_settings": {
     "gecko": {
       "id": "leetcode-ai-interviewer@local.invalid",
@@ -19,6 +19,7 @@
   ],
   "host_permissions": [
     "https://leetcode.com/problems/*",
+    "https://neetcode.io/*",
     "http://127.0.0.1/*"
   ],
   "background": {
@@ -40,7 +41,8 @@
   "content_scripts": [
     {
       "matches": [
-        "https://leetcode.com/problems/*"
+        "https://leetcode.com/problems/*",
+        "https://neetcode.io/*"
       ],
       "js": [
         "content.js"
@@ -49,7 +51,8 @@
     },
     {
       "matches": [
-        "https://leetcode.com/problems/*"
+        "https://leetcode.com/problems/*",
+        "https://neetcode.io/*"
       ],
       "js": [
         "page_bridge.js"

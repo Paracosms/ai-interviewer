@@ -9,13 +9,18 @@
   const SNAPSHOT_HEARTBEAT_MS = 15000;
   const SNAPSHOT_DEBOUNCE_MS = 100;
   const TYPING_ACTIVITY_THROTTLE_MS = 500;
-  const EDITOR_NOT_DETECTED_MESSAGE = "LeetCode editor model was not detected. Reload the problem page and try again.";
+  const isNeetCode = window.location.origin === "https://neetcode.io";
+  const siteName = isNeetCode ? "NeetCode" : "LeetCode";
+  const EDITOR_NOT_DETECTED_MESSAGE = `${siteName} editor model was not detected. Reload the problem page and try again.`;
+  const NEETCODE_EDITOR_SELECTOR = "app-code-editor.editor-on-panel";
+  let neetCodeMonaco = null;
   let lastCode = null;
   let lastLanguage = null;
   let lastVersion = null;
   let lastError = null;
   let lastPageUrl = window.location.href;
   let lastSnapshotAt = 0;
+  let lastSnapshotModel = null;
   let selectedModel = null;
   let modelSnapshots = new WeakMap();
   let activeContentListener = null;
@@ -186,8 +191,36 @@
     return selected;
   }
 
+  function chooseNeetCodeModel() {
+    if (!document.querySelector(`${NEETCODE_EDITOR_SELECTOR} .monaco-editor`)) {
+      return null;
+    }
+    try {
+      if (!neetCodeMonaco) {
+        // NeetCode loads Monaco as a webpack module. Read its existing export
+        // after the candidate editor renders, when the module is already initialized.
+        const chunks = window.webpackChunkangular_client;
+        const moduleId = chunks?.flatMap(([, modules]) => Object.entries(modules))
+          .find(([, factory]) => /\beditor:\(\)=>[\w$]+\.editor\b/.test(factory.toString())
+            && /\blanguages:\(\)=>[\w$]+\.languages\b/.test(factory.toString()))?.[0];
+        if (moduleId) {
+          chunks.push([[Symbol()], {}, (requirePageModule) => {
+            neetCodeMonaco = requirePageModule(moduleId).editor;
+          }]);
+        }
+      }
+      const editor = neetCodeMonaco?.getEditors()?.find((candidate) => {
+        const node = candidate.getDomNode();
+        return node?.isConnected && node.closest(NEETCODE_EDITOR_SELECTOR);
+      });
+      return editor?.getModel() || null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
   function extractProblemSlug(url) {
-    const match = String(url || "").match(/\/problems\/([^/?#]+)/);
+    const match = String(url || "").match(/^https:\/\/(?:leetcode\.com|neetcode\.io)\/problems\/([^/?#]+)/);
     return match ? decodeURIComponent(match[1]) : "";
   }
 
@@ -218,7 +251,7 @@
 
   function publishModelSnapshot(model, force = false) {
     const now = Date.now();
-    if (!force && model === selectedModel && lastLanguage) {
+    if (!force && model === lastSnapshotModel && lastLanguage) {
       try {
         const currentVersion = model.getVersionId?.() ?? null;
         const currentLanguage = model.getLanguageId?.() || "";
@@ -249,6 +282,7 @@
     lastLanguage = snapshot.language;
     lastVersion = snapshot.version;
     lastSnapshotAt = now;
+    lastSnapshotModel = model;
     lastError = null;
     publish("CODE_SNAPSHOT", {
       ...snapshot,
@@ -268,6 +302,7 @@
       lastVersion = null;
       lastError = null;
       lastSnapshotAt = 0;
+      lastSnapshotModel = null;
       selectedModel = null;
       lastModelScanAt = 0;
       clearSnapshotDebounce();
@@ -275,6 +310,9 @@
       modelSnapshots = new WeakMap();
     } else if (window.location.href !== lastPageUrl) {
       lastPageUrl = window.location.href;
+    }
+    if (isNeetCode && !currSlug) {
+      return;
     }
     const now = Date.now();
     let canReuseSelectedModel = false;
@@ -285,8 +323,12 @@
           && now - lastModelScanAt < MODEL_RESCAN_MS;
       } catch (_error) {}
     }
-    const selected = canReuseSelectedModel ? { model: selectedModel } : chooseModel();
-    if (!selected) {
+    const model = isNeetCode ? chooseNeetCodeModel()
+      : (canReuseSelectedModel ? selectedModel : chooseModel()?.model);
+    if (isNeetCode) {
+      ensureContentListener(model);
+    }
+    if (!model) {
       ensureContentListener(null);
       if (lastError !== EDITOR_NOT_DETECTED_MESSAGE) {
         lastError = EDITOR_NOT_DETECTED_MESSAGE;
@@ -294,7 +336,7 @@
       }
       return;
     }
-    publishModelSnapshot(selected.model);
+    publishModelSnapshot(model);
   }
 
   setInterval(pollEditor, FALLBACK_POLL_MS);

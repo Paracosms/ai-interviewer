@@ -183,7 +183,7 @@ def test_usage_metadata_log_includes_configured_model(tmp_path: Path) -> None:
     contents = logger.path.read_text(encoding="utf-8")
     assert '"event":"usage_metadata"' in contents
     assert '"total_token_count":42' in contents
-    assert '"model":"gemini-3.1-flash-live-preview"' in contents
+    assert '"model":"gemini-live-1"' in contents
 
 
 @pytest.mark.asyncio

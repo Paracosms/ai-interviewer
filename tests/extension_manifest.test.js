@@ -15,6 +15,7 @@ test("page bridge is injected directly into the page main world", () => {
   assert.ok(bridgeRegistration, "expected page_bridge.js to be a registered content script");
   assert.equal(bridgeRegistration.world, "MAIN");
   assert.equal(bridgeRegistration.run_at, "document_start");
+  assert.ok(bridgeRegistration.matches.includes("https://neetcode.io/*"));
 });
 
 test("isolated content script runs separately from the page bridge", () => {
@@ -24,6 +25,7 @@ test("isolated content script runs separately from the page bridge", () => {
   assert.ok(contentRegistration, "expected content.js to be a registered content script");
   assert.notEqual(contentRegistration.world, "MAIN");
   assert.equal(contentRegistration.run_at, "document_start");
+  assert.ok(contentRegistration.matches.includes("https://neetcode.io/*"));
   assert.ok(
     manifest.content_scripts.indexOf(contentRegistration) <
       manifest.content_scripts.indexOf(manifest.content_scripts.find((registration) => (

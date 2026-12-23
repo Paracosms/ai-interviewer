@@ -67,7 +67,7 @@ async def test_health_and_status_endpoints(tmp_path):
         assert await health.json() == {
             "ok": True,
             "protocolVersion": 1,
-            "hostVersion": "0.1.1",
+            "hostVersion": "0.1.2",
             "sessionStatus": "stopped",
             "port": 8765,
         }
@@ -77,7 +77,7 @@ async def test_health_and_status_endpoints(tmp_path):
         assert status.status == 200
         assert status_body["status"] == "stopped"
         assert status_body["running"] is False
-        assert status_body["model"] == "gemini-3.1-flash-live-preview"
+        assert status_body["model"] == "gemini-live-1"
     finally:
         await client.close()
 
@@ -210,8 +210,22 @@ async def test_stop_is_idempotent(tmp_path):
         await client.close()
 
 
+@pytest.mark.parametrize(("initial_url", "same_problem_url", "different_problem_url"), [
+    (
+        "https://leetcode.com/problems/two-sum/",
+        "https://leetcode.com/problems/two-sum/description/",
+        "https://leetcode.com/problems/valid-parentheses/",
+    ),
+    (
+        "https://neetcode.io/problems/two-sum/question?list=neetcode150",
+        "https://neetcode.io/problems/two-sum/submissions",
+        "https://leetcode.com/problems/two-sum/",
+    ),
+])
 @pytest.mark.asyncio
-async def test_problem_change_is_visible_in_host_status(tmp_path):
+async def test_problem_change_is_visible_in_host_status(
+    tmp_path, initial_url, same_problem_url, different_problem_url,
+):
     async def fake_starter(payload, state):
         del payload, state
 
@@ -220,24 +234,27 @@ async def test_problem_change_is_visible_in_host_status(tmp_path):
     )
     await client.start_server()
     try:
-        started = await client.post("/session/start", json=start_payload())
+        started = await client.post("/session/start", json={**start_payload(), "pageUrl": initial_url})
         assert started.status == 200
+        code_update = {
+            "protocolVersion": 1,
+            "pageUrl": same_problem_url,
+            "language": "python3",
+            "code": "pass",
+            "codeVersion": 2,
+        }
+        updated = await client.post("/session/code", json=code_update)
+        assert updated.status == 200
         changed = await client.post(
             "/session/code",
-            json={
-                "protocolVersion": 1,
-                "pageUrl": "https://leetcode.com/problems/valid-parentheses/",
-                "language": "python3",
-                "code": "pass",
-                "codeVersion": 2,
-            },
+            json={**code_update, "pageUrl": different_problem_url, "codeVersion": 3},
         )
         assert changed.status == 409
-        assert "active LeetCode problem changed" in (await changed.json())["error"]
+        assert "active problem changed" in (await changed.json())["error"]
 
         status = await client.get("/session/status")
         status_body = await status.json()
-        assert "active LeetCode problem changed" in status_body["lastError"]
+        assert "active problem changed" in status_body["lastError"]
         assert status_body["status"] == "running"
     finally:
         await client.post("/session/stop")

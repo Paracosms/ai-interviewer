@@ -20,16 +20,21 @@
   const editorStates = new Map();
   const codeUpdateQueues = new Map();
 
+  function problemIdentity(pageUrl) {
+    return pageUrl.match(/^https:\/\/(?:leetcode\.com|neetcode\.io)\/problems\/[^/?#]+/)?.[0] || pageUrl;
+  }
+
   function canonicalCodePayload(payload, tabId) {
     const key = Number.isInteger(tabId) ? tabId : "unknown";
     const previous = editorStates.get(key);
-    const samePage = previous?.pageUrl === payload.pageUrl;
-    const changed = !samePage
+    const problem = problemIdentity(payload.pageUrl);
+    const sameProblem = previous?.problem === problem;
+    const changed = !sameProblem
       || previous.code !== payload.code
       || previous.language !== payload.language;
-    const revision = changed ? ((samePage ? previous?.revision : 0) || 0) + 1 : previous.revision;
+    const revision = changed ? (sameProblem ? previous.revision + 1 : 1) : previous.revision;
     const next = {
-      pageUrl: payload.pageUrl,
+      problem,
       language: payload.language,
       code: payload.code,
       revision,

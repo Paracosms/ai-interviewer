@@ -1,13 +1,13 @@
 # LeetCode AI Interviewer
 
-A focused Windows-only MVP for a voice-based LeetCode mock interview. The
+A Windows app for voice-based mock interviews on LeetCode and NeetCode. The
 project follows the implementation brief in
 `C:\Users\Andrew\Downloads\Project_Overview.md`.
 
 The application has two local pieces:
 
 - `extension/`: a Mozilla-signed, self-distributed Firefox WebExtension that
-  reads the active LeetCode problem and complete Monaco editor buffer;
+  reads the active practice problem and complete editor buffer;
 - `host/`: a Python localhost application that owns audio, Gemini Live,
   statement-based problem analysis, interview state, timing, hint authorization,
   and JSONL session logs.
@@ -43,7 +43,7 @@ Edit `host/.env` and add the key. The default configuration is:
 
 ```dotenv
 GEMINI_API_KEY=...
-GEMINI_MODEL=gemini-3.1-flash-live-preview
+GEMINI_MODEL=gemini-live-1
 GEMINI_VOICE=Kore
 GEMINI_THINKING_LEVEL=minimal
 LOCAL_HOST=127.0.0.1
@@ -52,6 +52,10 @@ AUDIO_INPUT_DEVICE=
 AUDIO_OUTPUT_DEVICE=
 LOG_LEVEL=INFO
 ```
+
+Gemini Live 1 is available on the [Gemini API Free Tier](https://aistudio.google.com/docs/pricing#gemini-live-1).
+If an existing `host/.env` specifies an older `GEMINI_MODEL`, set it to
+`gemini-live-1` and restart the host to use the new model.
 
 If port `8765` is occupied, set another value such as `LOCAL_PORT=8766`. The
 host will not select another port automatically.
@@ -76,7 +80,7 @@ Expected output reflects the actual configured port:
 ```text
 LeetCode AI Interviewer host
 Listening on http://127.0.0.1:8765
-Model: gemini-3.1-flash-live-preview
+Model: gemini-live-1
 Thinking level: minimal
 Audio input: Windows default
 Audio output: Windows default
@@ -103,7 +107,7 @@ Build from the repository root:
 ```
 
 The script generates readable source artifacts under
-`extension/dist/leetcode_ai_interviewer-0.1.10.zip`, runs `web-ext lint`, and
+`extension/dist/leetcode_ai_interviewer-0.1.11.zip`, runs `web-ext lint`, and
 keeps the stable Gecko ID:
 
 ```text
@@ -113,7 +117,7 @@ leetcode-ai-interviewer@local.invalid
 Use the real Mozilla signing flow for release Firefox:
 
 1. Open the Mozilla Add-ons Developer Hub.
-2. Upload the generated ZIP.
+2. Upload the generated ZIP or unsigned XPI.
 3. Choose self-distribution / **On your own**.
 4. Download the signed `.xpi`.
 5. Open the signed `.xpi` in normal release Firefox and approve installation.
@@ -135,7 +139,8 @@ extension.
 
 1. Wear headphones.
 2. Start `run.ps1` from the repository root.
-3. Open a LeetCode problem in Firefox.
+3. Open a LeetCode or NeetCode practice problem in Firefox. For NeetCode, use the
+   Question tab to start the interview and run the updated local host (0.1.2).
 4. Wait for the problem description and editor to load.
 5. Open the signed extension popup.
 6. Confirm **Local host: Connected**.
@@ -152,7 +157,7 @@ extension.
     interviewer remains silent until a direct question or an explicit handoff.
 12. Ambiguous spoken statements receive a ten-second grace period; direct
     questions and explicit handoffs may receive a prompt response.
-13. Edit code normally in LeetCode; debounced full-buffer updates go to the
+13. Edit code normally on either site. Debounced full-buffer updates go to the
     localhost host.
 14. Click **Stop Interview** when finished.
 
@@ -214,7 +219,7 @@ messaging, and that subsequent requests use the saved port.
 
 After installing the Mozilla-signed XPI in release Firefox, verify one Python
 problem and one Java problem, comments and off-screen code, a language switch,
-LeetCode SPA navigation, host offline/restart, default and alternate ports,
+navigation between problems on both sites, host offline/restart, default and alternate ports,
 and an intentionally incorrect then corrected extension port. Run the voice
 checks during the initial hint warmup (direct requests for an algorithm, code,
 or the answer must be redirected), after hint eligibility unlocks (exactly one
@@ -226,11 +231,10 @@ suite uses fake Live sessions and cannot prove external service behavior.
 
 ## Known limitations
 
-1. Firefox and LeetCode only.
+1. Supported platforms are LeetCode and NeetCode in Firefox for Windows.
 2. The user must wear headphones or a headset.
-3. LeetCode DOM or editor changes may require selector updates.
-4. The configured Gemini Live model is a preview model and its identifier or
-   availability may change. The primary analysis model is `gemini-3.8-flash`
+3. Changes to either site's page layout or editor may require compatibility updates.
+4. Gemini model availability depends on your API project. The primary analysis model is `gemini-3.8-flash`
    with `gemini-3.7-flash` fallback.
 5. The application stops when Live session quota is unavailable. If the single
    statement-based analysis request reaches a Gemini rate limit or project
@@ -243,7 +247,7 @@ suite uses fake Live sessions and cannot prove external service behavior.
    although the private dossier, hint timing, tool gate, prompt rules, and acceptance
    tests substantially constrain assistance.
 10. Only one interview can run at a time.
-11. Changing to another LeetCode problem requires stopping and starting a new
+11. Changing to another practice problem requires stopping and starting a new
     interview.
 12. The localhost host and Firefox extension must be configured with the same
     port.

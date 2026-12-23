@@ -36,12 +36,18 @@ def test_code_may_be_empty_but_not_oversized() -> None:
         validate_start_payload(payload)
 
 
-def test_non_leetcode_page_url_is_rejected() -> None:
-    with pytest.raises(Exception, match="HTTPS LeetCode problem URL"):
+@pytest.mark.parametrize("page_url", [
+    "https://example.com/problems/two-sum/",
+    "https://neetcode.io.example.com/problems/two-sum/question",
+    "https://neetcode.io/problems/",
+    "http://neetcode.io/problems/two-sum/question",
+])
+def test_unsupported_problem_url_is_rejected(page_url: str) -> None:
+    with pytest.raises(Exception, match="HTTPS problem URL"):
         validate_code_payload(
             {
                 "protocolVersion": 1,
-                "pageUrl": "https://example.com/problems/two-sum/",
+                "pageUrl": page_url,
                 "language": "python3",
                 "code": "pass",
                 "codeVersion": 1,

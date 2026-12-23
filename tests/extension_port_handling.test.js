@@ -133,7 +133,7 @@ test("HTTP status does not overwrite the interview status", async () => {
   assert.equal(response.running, false);
 });
 
-test("background owns one serialized code revision stream per tab", async () => {
+test("background maintains the code revision when switching tabs within one problem", async () => {
   const bodies = [];
   const background = loadBackground(async (_url, options = {}) => {
     if (options.body) {
@@ -147,7 +147,7 @@ test("background owns one serialized code revision stream per tab", async () => 
   });
   const base = {
     protocolVersion: 1,
-    pageUrl: "https://leetcode.com/problems/two-sum/",
+    pageUrl: "https://neetcode.io/problems/two-integer-sum/question?list=neetcode150",
     language: "python3",
   };
 
@@ -156,7 +156,12 @@ test("background owns one serialized code revision stream per tab", async () => 
     { tab: { id: 42 } },
   );
   await background.listener(
-    { type: "CODE_UPDATE", payload: { ...base, code: "return 42", codeVersion: 1 } },
+    { type: "CODE_UPDATE", payload: {
+      ...base,
+      pageUrl: "https://neetcode.io/problems/two-integer-sum/history",
+      code: "return 42",
+      codeVersion: 1,
+    } },
     { tab: { id: 42 } },
   );
 

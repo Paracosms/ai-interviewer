@@ -9,16 +9,15 @@ from enum import Enum
 
 from .hint_gate import HINT_WARMUP_SECONDS, HintGate, InterviewPhase
 
-_LEETCODE_PROBLEM_SLUG_RE = re.compile(
-    r"/problems/([^/?#]+)",
-    re.IGNORECASE,
+_PROBLEM_URL_RE = re.compile(
+    r"https://(leetcode\.com|neetcode\.io)/problems/([^/\s?#]+)(?=[/?#]|$)",
 )
 
 
-def extract_problem_slug(url: str) -> str:
-    """Extract canonical slug from any LeetCode problem URL, tab, or submission."""
-    match = _LEETCODE_PROBLEM_SLUG_RE.search(str(url or "").strip())
-    return match.group(1).lower() if match else ""
+def problem_identity(url: str) -> tuple[str, str] | None:
+    """Identify a problem across its tabs and list parameters."""
+    match = _PROBLEM_URL_RE.match(url)
+    return (match.group(1), match.group(2).lower()) if match else None
 
 
 class InterviewStatus(str, Enum):
@@ -40,7 +39,7 @@ class StateError(ValueError):
 
 
 class ProblemChangedError(StateError):
-    """Raised when a browser update belongs to another LeetCode problem."""
+    """Raised when a browser update belongs to another practice problem."""
 
 
 class CodeUpdateResult(str, Enum):
@@ -186,16 +185,16 @@ class InterviewState:
             raise StateError("No interview problem has been started.")
         if not self.is_active:
             raise StateError("No interview is currently running.")
-        incoming_slug = extract_problem_slug(page_url)
-        current_slug = extract_problem_slug(self.problem_url) if self.problem_url else ""
+        incoming_problem = problem_identity(page_url)
+        current_problem = problem_identity(self.problem_url)
         is_same_problem = (
-            incoming_slug == current_slug
-            if (incoming_slug and current_slug)
+            incoming_problem == current_problem
+            if (incoming_problem and current_problem)
             else (page_url == self.problem_url)
         )
         if not is_same_problem:
             self.code_sync_status = "disconnected"
-            raise ProblemChangedError("The active LeetCode problem changed. Stop and restart the interview.")
+            raise ProblemChangedError("The active problem changed. Stop and restart the interview.")
         self.code_sync_status = "connected"
         self.problem_url = page_url
         if code_version < 0:

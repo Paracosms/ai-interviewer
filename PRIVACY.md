@@ -3,8 +3,8 @@
 This is a personal, local application. It has no account system, cloud backend,
 database, analytics, advertising, automatic updates, or third-party telemetry.
 
-- The Firefox extension reads the current LeetCode problem and Monaco editor
-  code from the active `leetcode.com/problems/*` page.
+- The Firefox extension reads the current problem and editor code on
+  `leetcode.com/problems/*` and `neetcode.io/problems/*` practice pages.
 - At each interview start, the local host sends the complete supplied problem
   statement and constraints to Gemini 3.8 Flash (with Gemini 3.7 Flash fallback) in one background request. The
   request uses structured output and medium thinking, and does not enable

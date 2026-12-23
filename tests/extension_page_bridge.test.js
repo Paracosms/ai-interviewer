@@ -56,6 +56,47 @@ test("page bridge selects the largest non-plaintext Monaco model", () => {
   assert.equal(messages[0].targetOrigin, "https://leetcode.com");
 });
 
+test("NeetCode bridge reads the active candidate model from the loaded Monaco module", () => {
+  const messages = [];
+  let poll;
+  let candidateModel = makeModel("class Solution:\n    pass", "python", "candidate");
+  const solutionModel = makeModel("def supplied_solution(): return 42", "python", "solution");
+  const monaco = {
+    editor: {
+      getEditors: () => [
+        { getDomNode: () => ({ isConnected: true, closest: () => null }), getModel: () => solutionModel },
+        { getDomNode: () => ({ isConnected: true, closest: () => ({}) }), getModel: () => candidateModel },
+      ],
+    },
+  };
+  const chunks = [[[123], { 41: () => ({editor:()=>monaco.editor,languages:()=>monaco.languages}) }]];
+  chunks.push = ([, , load]) => load((moduleId) => {
+    assert.equal(moduleId, "41");
+    return monaco;
+  });
+  const window = {
+    location: { href: "https://neetcode.io/practice", origin: "https://neetcode.io" },
+    webpackChunkangular_client: chunks,
+    postMessage(message) { messages.push(message); },
+  };
+  const source = fs.readFileSync(path.join(__dirname, "..", "extension", "page_bridge.js"), "utf8");
+  vm.runInNewContext(source, {
+    window,
+    document: { querySelector: () => ({}) },
+    setInterval(callback) { poll = callback; },
+  });
+  assert.equal(messages.length, 0);
+  window.location.href = "https://neetcode.io/problems/two-integer-sum/question";
+  poll();
+  assert.equal(messages[0].type, "CODE_SNAPSHOT");
+  assert.equal(messages[0].payload.code, "class Solution:\n    pass");
+  assert.equal(messages[0].payload.language, "python");
+
+  candidateModel = makeModel("# second candidate editor tab", "python", "other-candidate-tab");
+  poll();
+  assert.equal(messages[1].payload.code, "# second candidate editor tab");
+});
+
 test("page bridge reacquires the model after SPA navigation", () => {
   const messages = [];
   let poll;

@@ -147,7 +147,7 @@
     try {
       response = await browser.tabs.sendMessage(activeTabId, { type: "REQUEST_PAGE_STATE" });
     } catch (_error) {
-      // The active tab may not be a matching LeetCode page.
+      // The active tab may be outside the supported problem pages.
     }
     pageState = response?.pageState || null;
   }
@@ -238,13 +238,14 @@
 
   async function startInterview() {
     if (!problemDetected()) {
-      showMessage(elements.actionMessage, "The LeetCode problem and editor must be detected before starting.");
+      showMessage(elements.actionMessage, "The problem and editor must be detected before starting.");
       return;
     }
     elements.start.disabled = true;
+    const tabId = activeTabId;
     const response = await browser.runtime.sendMessage({
       type: "START_INTERVIEW",
-      tabId: activeTabId,
+      tabId,
       payload: {
         protocolVersion: 1,
         pageUrl: pageState.pageUrl,
@@ -259,6 +260,8 @@
     });
     if (!response?.ok) {
       showMessage(elements.actionMessage, response?.error || "The interview could not be started.");
+    } else {
+      await browser.tabs.sendMessage(tabId, { type: "RESUME_CODE_SYNC" }).catch(() => {});
     }
     await refreshStatus();
   }
