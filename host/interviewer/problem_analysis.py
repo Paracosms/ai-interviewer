@@ -13,8 +13,8 @@ from google.genai import types
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 
-PROBLEM_ANALYSIS_PRIMARY_MODEL = "gemini-3.8-flash"
-PROBLEM_ANALYSIS_FALLBACK_MODEL = "gemini-3.7-flash"
+PROBLEM_ANALYSIS_PRIMARY_MODEL = "gemini-helium"
+PROBLEM_ANALYSIS_FALLBACK_MODEL = "gemini-4-hydrogen"
 PROBLEM_ANALYSIS_MODEL = PROBLEM_ANALYSIS_PRIMARY_MODEL
 PROBLEM_ANALYSIS_MAX_ATTEMPTS = 4
 PROBLEM_ANALYSIS_RETRY_DELAYS = (30.0, 60.0, 180.0)
@@ -291,7 +291,7 @@ def _redacted_provider_message(
 
 
 class GeminiProblemAnalyzer:
-    """Make bounded, tool-free Gemini 3.8 Flash requests per interview start, with 3.7 Flash fallback."""
+    """Make bounded, tool-free Gemini Helium requests per interview start, with Gemini 4 Hydrogen fallback."""
 
     def __init__(
         self,

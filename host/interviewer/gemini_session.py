@@ -149,7 +149,7 @@ Initial code:
 
 PRIVATE INTERVIEWER DOSSIER
 
-The application prepares a private statement-based dossier with Gemini 3.8 Flash (with Gemini 3.7 Flash fallback) from the supplied
+The application prepares a private statement-based dossier with Gemini Helium (with Gemini 4 Hydrogen fallback) from the supplied
 problem statement and constraints. It is not externally searched or verified. The dossier is being
 prepared in the background. You have access to it through get_current_interview_state and
 request_micro_hint as soon as it is ready.

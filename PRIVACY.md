@@ -6,7 +6,7 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
 - The Firefox extension reads the current problem and editor code on
   `leetcode.com/problems/*` and `neetcode.io/problems/*` practice pages.
 - At each interview start, the local host sends the complete supplied problem
-  statement and constraints to Gemini 3.8 Flash (with Gemini 3.7 Flash fallback) in one background request. The
+  statement and constraints to Gemini Helium (with Gemini 4 Hydrogen fallback) in one background request. The
   request uses structured output and medium thinking, and does not enable
   Google Search or any other built-in Gemini tool. The model-generated dossier
   may be wrong; it includes confidence and assumptions and is not externally
@@ -27,8 +27,10 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
 - Log redaction excludes API keys, resumption handles, raw audio bytes,
   environment variables, and secret-bearing headers.
 - No data is sent to OpenAI.
-- The extension communicates with the host only over loopback HTTP at
-  `127.0.0.1` and uses the configured port.
+- Interview data travels to the local host over loopback HTTP at `127.0.0.1`.
+  Firefox Native Messaging handles folder selection and server startup locally.
+  The launcher stores the host folder in `%LOCALAPPDATA%\AIInterviewer\host.json`.
+  The automatic launch preference is stored in Firefox extension storage.
 - The extension is intended for unlisted, self-distributed Mozilla signing and
   is not a public AMO listing.
 

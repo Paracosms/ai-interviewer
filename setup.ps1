@@ -14,10 +14,12 @@ if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
 
 if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) {
     & python -m venv $VenvPath
+    if ($LASTEXITCODE -ne 0) { throw "Could not create host virtual environment." }
 }
 
 & $PythonPath -m pip install --upgrade pip
 & $PythonPath -m pip install -r $RequirementsPath
+if ($LASTEXITCODE -ne 0) { throw "Could not install host dependencies." }
 
 if (-not (Test-Path -LiteralPath $EnvPath -PathType Leaf)) {
     Copy-Item -LiteralPath $ExamplePath -Destination $EnvPath
@@ -26,4 +28,6 @@ if (-not (Test-Path -LiteralPath $EnvPath -PathType Leaf)) {
     Write-Host "Keeping existing host/.env."
 }
 
-Write-Host "Setup complete. Start the host with .\run.ps1 from the repository root."
+& $PythonPath -I (Join-Path $RepositoryRoot 'native\install.py')
+if ($LASTEXITCODE -ne 0) { throw "Could not register the Firefox launcher." }
+Write-Host "Setup complete. Use Start Interview in Firefox or run .\run.ps1 manually."

@@ -9,6 +9,7 @@ function makeElement() {
     value: "",
     textContent: "",
     disabled: false,
+    closest() { return this; },
     listeners: {},
     addEventListener(type, listener) {
       this.listeners[type] = listener;
@@ -16,8 +17,9 @@ function makeElement() {
   };
 }
 
-async function loadPopup() {
+async function loadPopup(offline = false) {
   const elementIds = [
+    "host-folder", "auto-launch", "browse-host", "launcher-message",
     "host-port",
     "save-port",
     "port-message",
@@ -70,6 +72,9 @@ async function loadPopup() {
     runtime: {
       async sendMessage(message) {
         runtimeMessages.push(message);
+        if (message.type === "GET_LAUNCH_STATE") return { autoLaunch: true };
+        if (message.type === "START_INTERVIEW") return { ok: false, error: "Run setup.ps1" };
+        if (offline && ["HOST_HEALTH", "GET_HOST_STATUS"].includes(message.type)) return { ok: false };
         if (message.type === "GET_HOST_PORT") {
           return { ok: true, port: 8765 };
         }
@@ -135,6 +140,14 @@ async function loadPopup() {
     },
   };
 }
+
+test("offline start remains enabled and keeps launcher errors after refresh", async () => {
+  const { elements } = await loadPopup(true);
+  assert.equal(elements["start-interview"].disabled, false);
+  await elements["start-interview"].listeners.click();
+  assert.equal(elements["action-message"].textContent, "Run setup.ps1");
+  assert.equal(elements["start-interview"].disabled, false);
+});
 
 test("popup timer advances while the popup remains open", async () => {
   const popup = await loadPopup();

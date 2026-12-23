@@ -20,6 +20,7 @@ function loadBackground(fetchImpl = null) {
       },
     },
     runtime: {
+      getURL: (name) => "moz-extension://test/" + name,
       onMessage: {
         addListener(listener) {
           listeners.push(listener);
@@ -54,7 +55,9 @@ function loadBackground(fetchImpl = null) {
     setTimeout,
     console,
   });
-  return { listener: listeners[0], storage, requests };
+  const popup = { url: browser.runtime.getURL("popup/popup.html") };
+  const listener = (message, sender = {}) => listeners[0](message, { ...popup, ...sender });
+  return { listener, storage, requests, browser };
 }
 
 test("defaults to 8765 and persists a valid saved port", async () => {
@@ -168,4 +171,61 @@ test("background maintains the code revision when switching tabs within one prob
   assert.deepEqual(bodies.map((body) => body.codeVersion), [1, 2]);
   assert.equal(bodies[0].codeSourceId, bodies[1].codeSourceId);
   assert.match(bodies[0].codeSourceId, /^background-/);
+});
+
+const start = { type: "START_INTERVIEW", tabId: 7, payload: {
+  pageUrl: "https://leetcode.com/problems/two-sum/", code: "old",
+} };
+
+function launcherFixture(online = false, overrides = {}) {
+  const events = [];
+  const background = loadBackground(async (url, options) => {
+    events.push(url.split("/").pop());
+    if (!online) throw new Error("offline");
+    if (options.body) assert.equal(JSON.parse(options.body).code, "fresh");
+    return { ok: true, status: 200, async json() {
+      return { ok: true, protocolVersion: 1, hostVersion: "1", port: 8765, sessionStatus: "stopped", ...overrides };
+    } };
+  });
+  background.browser.runtime.sendNativeMessage = async (name, request) => {
+    assert.equal(name, "local.ai_interviewer");
+    events.push(request.action);
+    online = true;
+    return { ok: true, folder: "host" };
+  };
+  background.browser.tabs.sendMessage = async (id, { type }) => {
+    events.push(type);
+    return { pageState: { ...start.payload, detected: true, code: "fresh" } };
+  };
+  return { ...background, events };
+}
+
+test("cold start launches once, verifies health, refreshes code and resumes sync", async () => {
+  const { listener, events } = launcherFixture();
+  const pending = listener(start);
+  assert.equal((await listener(start)).ok, false);
+  assert.equal((await pending).ok, true);
+  assert.deepEqual(events, ["health", "launch", "health", "REQUEST_PAGE_STATE", "start", "RESUME_CODE_SYNC"]);
+});
+
+test("warm start skips launch and rejects incompatible or active servers", async () => {
+  const warm = launcherFixture(true);
+  assert.equal((await warm.listener(start)).ok, true);
+  assert.ok(!warm.events.includes("launch"));
+  for (const override of [{ port: 12 }, { protocolVersion: 2 }, { sessionStatus: "running" }]) {
+    const { listener, events } = launcherFixture(true, override);
+    assert.equal((await listener(start)).ok, false);
+    assert.deepEqual(events, ["health"]);
+  }
+});
+
+test("only popup can launch or browse and manual mode stays offline", async () => {
+  const { listener, events, storage } = launcherFixture();
+  const page = { url: start.payload.pageUrl };
+  assert.equal((await listener(start, page)).ok, false);
+  assert.equal((await listener({ type: "BROWSE_HOST" }, page)).ok, false);
+  await listener({ type: "SAVE_AUTO_LAUNCH", enabled: false });
+  assert.equal(storage.autoLaunch, false);
+  assert.equal((await listener(start)).ok, false);
+  assert.deepEqual(events, ["health"]);
 });

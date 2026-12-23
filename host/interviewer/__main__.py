@@ -21,6 +21,7 @@ from .state import InterviewState
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="LeetCode AI Interviewer local host")
+    parser.add_argument("--expected-port", type=int, help="Require the Firefox extension's configured port.")
     parser.add_argument(
         "--env-file",
         help="Path to the host .env file (defaults to host/.env).",
@@ -44,6 +45,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         config = load_config(args.env_file)
+        if args.expected_port is not None and config.local_port != args.expected_port:
+            print("LOCAL_PORT does not match the extension port.", file=sys.stderr)
+            return 3
         logging.basicConfig(
             level=getattr(logging, config.log_level),
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",

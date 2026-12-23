@@ -57,6 +57,17 @@ h2 {
   border-bottom: 1px solid #374151;
 }
 
+.folder-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+#host-folder {
+  flex: 1;
+}
+
 .port-row {
   display: grid;
   grid-template-columns: auto 1fr auto;

@@ -5,6 +5,10 @@
   const TIMER_TICK_INTERVAL_MS = 250;
   const STATUS_REFRESH_INTERVAL_MS = 5000;
   const elements = {
+    autoLaunch: $("auto-launch"),
+    folder: $("host-folder"),
+    browse: $("browse-host"),
+    launcherMessage: $("launcher-message"),
     port: $("host-port"),
     savePort: $("save-port"),
     portMessage: $("port-message"),
@@ -31,6 +35,10 @@
   };
 
   let activeTabId = null;
+  let phase = "";
+  let starting = false;
+  let browsing = false;
+  let lastStartError = "";
   let hostHealth = { ok: false };
   let hostStatus = { ok: false, status: "stopped" };
   let pageState = null;
@@ -109,10 +117,14 @@
         : (hostStatus.hintsEligible ? "Eligible" : "Locked"));
     elements.lastError.textContent = hostStatus.lastError || hostStatus.problemAnalysisError || "—";
     elements.volumeValue.textContent = `${elements.volume.value}%`;
-    elements.voice.disabled = hostStatus.running;
-
-    const canStart = hostHealth.ok && hostStatus.ok && problemDetected() && !hostStatus.running && ["stopped", "error"].includes(hostStatus.status);
-    elements.start.disabled = !canStart;
+    const busy = starting || Boolean(phase);
+    const active = hostStatus.running || (hostStatus.ok && !["stopped", "error"].includes(hostStatus.status));
+    elements.voice.disabled = busy || active;
+    elements.start.disabled = busy || active || browsing;
+    elements.start.textContent = phase || (starting ? "Checking server…" : "Start Interview");
+    elements.browse.disabled = busy || browsing || active;
+    elements.autoLaunch.disabled = busy;
+    elements.savePort.disabled = busy || active;
     elements.stop.disabled = !hostStatus.running && hostStatus.status !== "starting" && hostStatus.status !== "reconnecting";
     elements.toggleFocus.disabled = !hostStatus.running || hostStatus.status !== "running";
     elements.toggleFocus.textContent = interactionMode === "focus" ? "Resume Conversation" : "Enter Focus";
@@ -236,7 +248,44 @@
     await refreshStatus();
   }
 
+  function showLocation(result) {
+    elements.folder.value = elements.folder.title = result?.folder || "";
+    elements.folder.scrollLeft = elements.folder.scrollWidth;
+    elements.folder.placeholder = "Folder unavailable";
+    showMessage(elements.launcherMessage, result?.error || "Choose a trusted host folder. Changes apply on the next server launch.");
+  }
+
+  async function refreshLauncher() {
+    const state = await browser.runtime.sendMessage({ type: "GET_LAUNCH_STATE" });
+    phase = state.phase;
+    browsing = Boolean(state.browsing);
+    elements.autoLaunch.checked = state.autoLaunch;
+    if (state.location) showLocation(state.location);
+    if (state.startError && state.startError !== lastStartError) {
+      showMessage(elements.actionMessage, state.startError);
+    }
+    lastStartError = state.startError;
+    render();
+  }
+
   async function startInterview() {
+    starting = true;
+    showMessage(elements.actionMessage, "");
+    render();
+    try {
+      await refreshPageState();
+      await requestInterview();
+    } catch (error) {
+      showMessage(elements.actionMessage, error.message);
+    } finally {
+      starting = false;
+      phase = "";
+      render();
+      await refreshStatus({ clearActionMessage: false });
+    }
+  }
+
+  async function requestInterview() {
     if (!problemDetected()) {
       showMessage(elements.actionMessage, "The problem and editor must be detected before starting.");
       return;
@@ -260,10 +309,7 @@
     });
     if (!response?.ok) {
       showMessage(elements.actionMessage, response?.error || "The interview could not be started.");
-    } else {
-      await browser.tabs.sendMessage(tabId, { type: "RESUME_CODE_SYNC" }).catch(() => {});
     }
-    await refreshStatus();
   }
 
   async function stopInterview() {
@@ -288,6 +334,20 @@
     await refreshStatus({ clearActionMessage: false });
   }
 
+  elements.folder.closest("details").addEventListener("toggle", async (event) => {
+    if (event.target.open && !elements.folder.value && !elements.launcherMessage.textContent) {
+      showLocation(await browser.runtime.sendMessage({ type: "GET_LOCATION" }));
+    }
+  });
+  elements.browse.addEventListener("click", async () => {
+    browsing = true;
+    render();
+    showLocation(await browser.runtime.sendMessage({ type: "BROWSE_HOST" }));
+    await refreshLauncher();
+  });
+  elements.autoLaunch.addEventListener("change", () => browser.runtime.sendMessage({
+    type: "SAVE_AUTO_LAUNCH", enabled: elements.autoLaunch.checked,
+  }));
   elements.savePort.addEventListener("click", () => savePort());
   elements.volume.addEventListener("focus", () => { volumeEditing = true; });
   elements.volume.addEventListener("blur", () => { volumeEditing = false; });
@@ -301,6 +361,7 @@
   elements.toggleFocus.addEventListener("click", () => toggleFocus());
 
   setInterval(() => {
+    if (starting || phase || browsing) refreshLauncher().catch(() => {});
     if (hostStatus.running) {
       render();
     }
@@ -314,7 +375,7 @@
   (async () => {
     const activeTab = await findActiveTab();
     activeTabId = activeTab?.id ?? null;
-    await refreshStatus();
+    await Promise.all([refreshLauncher(), refreshStatus()]);
   })().catch((error) => {
     showMessage(elements.actionMessage, error?.message || "Could not load extension status.");
     render();

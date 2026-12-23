@@ -64,6 +64,15 @@
     <details class="advanced">
       <summary>Advanced</summary>
       <div class="advanced-content">
+        <section class="settings" aria-labelledby="launcher-heading">
+          <h2 id="launcher-heading">Local server</h2>
+          <label><input id="auto-launch" type="checkbox" checked> Automatically launch on Start</label>
+          <div class="folder-row">
+            <input id="host-folder" aria-label="Server folder" readonly placeholder="Checking folder…">
+            <button id="browse-host" type="button">Browse…</button>
+          </div>
+          <p id="launcher-message" class="message" role="status"></p>
+        </section>
         <section class="settings" aria-labelledby="settings-heading">
           <h2 id="settings-heading">Host port</h2>
           <div class="port-row">

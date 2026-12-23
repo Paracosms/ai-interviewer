@@ -111,11 +111,11 @@
   }
 
   function hostOfflineMessage(port) {
-    return `Local interviewer host is not running on port ${port}. Start run.ps1 from the repository root or check the configured Host port.`;
+    return `Local interviewer host is not running on port ${port}.`;
   }
 
-  async function requestHost(path, { method = "GET", body, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
-    const port = await getHostPort();
+  async function requestHost(path, { method = "GET", body, timeoutMs = REQUEST_TIMEOUT_MS, port } = {}) {
+    port ??= await getHostPort();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -125,6 +125,7 @@
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,
         cache: "no-store",
+        redirect: "error",
       });
       let payload;
       try {
@@ -140,6 +141,10 @@
           port,
         };
       }
+      if (path === "/health" && (!payload?.ok || payload.protocolVersion !== PROTOCOL_VERSION
+          || !payload.hostVersion || payload.port !== port)) {
+        return { ok: false, httpStatus: response.status, port, error: `Incompatible server on port ${port}.` };
+      }
       return { ...payload, httpStatus: response.status, port };
     } catch (error) {
       const message = error?.name === "AbortError"
@@ -151,12 +156,89 @@
     }
   }
 
+  let phase = "";
+  let startError = "";
+  let browsing = false;
+  let location = null;
+
+  async function native(action, port) {
+    try {
+      return await browser.runtime.sendNativeMessage("local.ai_interviewer", { action, port });
+    } catch {
+      return { ok: false, error: "Firefox launcher unavailable. Run setup.ps1 or start run.ps1 manually." };
+    }
+  }
+
+  async function startInterview({ tabId, payload }) {
+    const port = await getHostPort();
+    let health = await requestHost("/health", { port });
+    if (!health.ok && !health.httpStatus) {
+      if ((await browser.storage.local.get("autoLaunch")).autoLaunch === false) {
+        return { ok: false, error: health.error + " Enable automatic launch or run run.ps1." };
+      }
+      phase = "Starting server…";
+      const launched = await native("launch", port);
+      if (!launched.ok) return launched;
+      location = launched;
+      phase = "Validating server…";
+      health = await requestHost("/health", { port });
+    }
+    if (!health.ok) return { ok: false, error: health.httpStatus
+      ? `Port ${port} is in use by an incompatible server. Check Advanced settings.`
+      : health.error };
+    if (!["stopped", "error"].includes(health.sessionStatus)) {
+      return { ok: false, error: "An interview is already active or changing state." };
+    }
+    const { pageState } = await browser.tabs.sendMessage(tabId, { type: "REQUEST_PAGE_STATE" });
+    if (!pageState?.detected || problemIdentity(pageState.pageUrl) !== problemIdentity(payload.pageUrl)) {
+      return { ok: false, error: "The problem changed or the editor is unavailable. Try again." };
+    }
+    phase = "Starting interview…";
+    const body = canonicalCodePayload({
+      ...payload, code: pageState.code, language: pageState.language, problemText: pageState.problemText,
+    }, tabId);
+    const result = await requestHost("/session/start", {
+      method: "POST", body, port, timeoutMs: START_INTERVIEW_TIMEOUT_MS,
+    });
+    if (result.ok) {
+      await browser.tabs.sendMessage(tabId, { type: "RESUME_CODE_SYNC" }).catch(() => {});
+    }
+    return result;
+  }
+
   async function handleMessage(message, sender = {}) {
     const type = message?.type;
+    if (["START_INTERVIEW", "BROWSE_HOST", "GET_LOCATION", "SAVE_AUTO_LAUNCH", "SAVE_HOST_PORT", "GET_LAUNCH_STATE"].includes(type)
+        && sender.url !== browser.runtime.getURL("popup/popup.html")) {
+      return { ok: false, error: "Open the extension popup to use this control." };
+    }
+    if (type === "GET_LAUNCH_STATE") {
+      const { autoLaunch } = await browser.storage.local.get("autoLaunch");
+      return { phase, startError, browsing, location, autoLaunch: autoLaunch !== false };
+    }
+    if (type === "GET_LOCATION") {
+      if (!browsing) location = await native("location");
+      return location;
+    }
+    if (type === "SAVE_AUTO_LAUNCH") {
+      await browser.storage.local.set({ autoLaunch: message.enabled === true });
+      return { ok: true };
+    }
+    if (type === "BROWSE_HOST") {
+      if (phase || browsing) return { ok: false, error: "Launcher busy." };
+      browsing = true;
+      try {
+        location = await native("browse");
+        return location;
+      } finally {
+        browsing = false;
+      }
+    }
     if (type === "GET_HOST_PORT") {
       return { ok: true, port: await getHostPort() };
     }
     if (type === "SAVE_HOST_PORT") {
+      if (phase) return { ok: false, error: "Wait for startup to finish." };
       const saved = await saveHostPort(message.port);
       if (!saved.ok) {
         return saved;
@@ -183,12 +265,19 @@
       return requestHost("/audio/volume", { method: "POST", body: { volume: message.volume } });
     }
     if (type === "START_INTERVIEW") {
-      const body = canonicalCodePayload(message.payload, message.tabId);
-      return requestHost("/session/start", {
-        method: "POST",
-        body,
-        timeoutMs: START_INTERVIEW_TIMEOUT_MS,
-      });
+      if (phase || browsing) return { ok: false, error: "Launcher busy." };
+      phase = "Checking server…";
+      startError = "";
+      try {
+        const result = await startInterview(message);
+        if (!result.ok) startError = result.error || "Could not start interview.";
+        return result;
+      } catch (error) {
+        startError = error.message || "Could not start interview.";
+        return { ok: false, error: startError };
+      } finally {
+        phase = "";
+      }
     }
     if (type === "STOP_INTERVIEW") {
       return requestHost("/session/stop", {

@@ -137,7 +137,7 @@ async def test_analysis_makes_one_tool_free_structured_request():
 
     assert len(client.models.calls) == 1
     call = client.models.calls[0]
-    assert call["model"] == PROBLEM_ANALYSIS_MODEL == "gemini-3.8-flash"
+    assert call["model"] == PROBLEM_ANALYSIS_MODEL == "gemini-helium"
     assert "sole authoritative source" in call["contents"]
     assert "Find two indices" in call["contents"]
     assert "google search" not in call["contents"].lower()
@@ -282,20 +282,20 @@ async def test_429_is_retried_with_backoff():
     )
 
     assert len(models.calls) == 2
-    assert models.calls[0]["model"] == "gemini-3.8-flash"
-    assert models.calls[1]["model"] == "gemini-3.8-flash"
+    assert models.calls[0]["model"] == "gemini-helium"
+    assert models.calls[1]["model"] == "gemini-helium"
     assert analysis.dossier.problem_title == "Two Sum"
 
 
 @pytest.mark.asyncio
-async def test_primary_38_exhaustion_falls_back_to_37_flash():
+async def test_helium_exhaustion_falls_back_to_hydrogen():
     models = SequencedModels(
         [
-            # 3 attempts for gemini-3.8-flash
+            # 3 attempts for gemini-helium
             ProviderError(503, "high demand", status="UNAVAILABLE"),
             ProviderError(503, "high demand", status="UNAVAILABLE"),
             ProviderError(503, "high demand", status="UNAVAILABLE"),
-            # 1 successful attempt for gemini-3.7-flash fallback
+            # 1 successful attempt for gemini-4-hydrogen fallback
             response_with_text(dossier_json()),
         ]
     )
@@ -312,16 +312,16 @@ async def test_primary_38_exhaustion_falls_back_to_37_flash():
     )
 
     assert len(models.calls) == 4
-    assert models.calls[0]["model"] == "gemini-3.8-flash"
-    assert models.calls[1]["model"] == "gemini-3.8-flash"
-    assert models.calls[2]["model"] == "gemini-3.8-flash"
-    assert models.calls[3]["model"] == "gemini-3.7-flash"
+    assert models.calls[0]["model"] == "gemini-helium"
+    assert models.calls[1]["model"] == "gemini-helium"
+    assert models.calls[2]["model"] == "gemini-helium"
+    assert models.calls[3]["model"] == "gemini-4-hydrogen"
     assert analysis.dossier.problem_title == "Two Sum"
 
 
 @pytest.mark.asyncio
 async def test_429_exhaustion_raises_problem_analysis_error():
-    # 3 attempts on 3.8 + 3 attempts on 3.7 = 6 attempts total
+    # 3 attempts on Helium + 3 attempts on Hydrogen = 6 attempts total
     models = SequencedModels(
         [ProviderError(429, "too many requests", status="RESOURCE_EXHAUSTED") for _ in range(6)]
     )

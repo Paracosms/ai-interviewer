@@ -25,7 +25,7 @@ configurable port, defaulting to `8765`.
 - Headphones or a headset
 
 At every interview start, the host makes background requests to the
-`gemini-3.8-flash` model (falling back to `gemini-3.7-flash` if unavailable).
+`gemini-helium` model (falling back to `gemini-4-hydrogen` if unavailable).
 The request uses structured JSON output and medium thinking, but no Google Search
 or any other Gemini built-in tool. It analyzes the complete supplied problem statement
 and constraints to prepare a progressive Socratic hint ladder. This keeps the request
@@ -69,7 +69,31 @@ Optionally list available PortAudio devices:
 Set `AUDIO_INPUT_DEVICE` and `AUDIO_OUTPUT_DEVICE` to a device ID or name only
 when Windows defaults are not appropriate.
 
-## Start the host
+## Automatic startup in Firefox
+
+Run `.\setup.ps1` once after upgrading. It detects this checkout's `host`
+folder and registers `local.ai_interviewer` under the current user's
+`HKCU\Software\Mozilla\NativeMessagingHosts` key. Firefox only allows the
+extension ID below to call the launcher. No administrator access is needed.
+
+**Start Interview** reuses a compatible local server or starts one silently,
+waits up to 100 seconds for it to listen, checks its protocol and session state,
+then rechecks the problem and editor. Windows audio device discovery can
+take a minute on a cold start. The popup can close during startup.
+**Stop Interview** ends the session. The server stays available for reuse
+until Windows sign-out or process exit, even after Firefox closes.
+
+Under **Advanced → Local server**, disable automatic launch to use manual
+startup. **Browse** opens the Windows folder picker (requires Python with
+Tk support). Choose only a trusted, configured `host` folder because the
+launcher executes its virtual environment and interviewer module. Firefox
+may close the popup while the picker is open. Reopen it to see the result.
+The selection is shared across Firefox profiles in
+`%LOCALAPPDATA%\AIInterviewer\host.json` and takes effect on the next server
+launch. Rerunning setup updates the launcher and resets the folder to that
+checkout. If the checkout moves, rerun setup to repair the virtual environment.
+
+## Manual startup and troubleshooting
 
 ```powershell
 .\run.ps1
@@ -107,7 +131,7 @@ Build from the repository root:
 ```
 
 The script generates readable source artifacts under
-`extension/dist/leetcode_ai_interviewer-0.1.11.zip`, runs `web-ext lint`, and
+`extension/dist/leetcode_ai_interviewer-0.1.12.zip`, runs `web-ext lint`, and
 keeps the stable Gecko ID:
 
 ```text
@@ -138,18 +162,17 @@ extension.
 ## Run an interview
 
 1. Wear headphones.
-2. Start `run.ps1` from the repository root.
+2. If you disabled automatic launch, start `run.ps1` from the repository root.
 3. Open a LeetCode or NeetCode practice problem in Firefox. For NeetCode, use the
    Question tab to start the interview and run the updated local host (0.1.2).
 4. Wait for the problem description and editor to load.
 5. Open the signed extension popup.
-6. Confirm **Local host: Connected**.
-7. Confirm the detected title, language, and code length.
-8. Click **Start Interview**. The voice interview starts immediately while the
+6. Choose an **Interviewer voice** before starting.
+7. Optionally check the title, language, and code length under **Advanced**.
+8. Click **Start Interview** even if the host is offline.
+9. Wait for startup. The voice interview starts while the
    host verifies the intended solution and prepares private hints in the
    background.
-9. Choose an **Interviewer voice** before starting. The selection applies to
-   the next interview.
 10. Adjust **Speaker volume** in the extension popup at any time, including while
    the interviewer is speaking.
 11. Say that you are implementing, explaining while coding, or thinking out
@@ -234,8 +257,8 @@ suite uses fake Live sessions and cannot prove external service behavior.
 1. Supported platforms are LeetCode and NeetCode in Firefox for Windows.
 2. The user must wear headphones or a headset.
 3. Changes to either site's page layout or editor may require compatibility updates.
-4. Gemini model availability depends on your API project. The primary analysis model is `gemini-3.8-flash`
-   with `gemini-3.7-flash` fallback.
+4. Gemini model availability depends on your API project. The primary analysis model is `gemini-helium`
+   with `gemini-4-hydrogen` fallback.
 5. The application stops when Live session quota is unavailable. If the single
    statement-based analysis request reaches a Gemini rate limit or project
    quota, the interview continues in neutral mode without precomputed hints.
