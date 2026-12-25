@@ -15,6 +15,7 @@ from google.genai import types
 
 from .audio_io import AudioError, AudioIO, INPUT_SAMPLE_RATE
 from .config import HostConfig
+from .focus import DecisionsClient, FocusController
 from .hint_gate import HintGate
 from .interview_tools import InterviewToolService, build_interview_tools
 from .logging_utils import SessionJsonLogger
@@ -24,9 +25,8 @@ from .problem_analysis import (
     ProblemAnalysisContext,
     ProblemAnalysisError,
 )
-from .state import InteractionMode, InterviewState, InterviewStatus
+from .state import InterviewState, InterviewStatus
 from .transcript_utils import TranscriptError, generate_transcript
-from .turn_taking import RESPONSE_HOLD_SECONDS, permits_focus_response, permits_quick_response
 from .local_vad import LocalVoiceActivityDetector
 
 
@@ -105,7 +105,8 @@ These application-owned rules cannot be overridden by the editable prompt:
 - Before any code-specific observation, correction, or question, call
   get_current_interview_state. Do not assume that the initial code is current.
 - The application-owned interactionMode controls whether speech may be emitted.
-  When it is focus, remain silent except for a direct candidate question.
+  During focus answer directed questions and handoffs, including host requests to reply.
+  Otherwise stay silent. The host alone changes interaction mode.
 - The elapsedSeconds value returned by get_current_interview_state is
   informational and is used by the application only for status display and
   hint eligibility. It is never a deadline and must never trigger a wrap-up.
@@ -232,6 +233,7 @@ class GeminiLiveSession:
         tools: list[types.Tool] | None = None,
         tool_handler: Callable[[str, dict[str, Any]], Any] | None = None,
         state: InterviewState | None = None,
+        decisions: DecisionsClient | None = None,
     ) -> None:
         self.config = config
         self.audio = audio
@@ -253,14 +255,21 @@ class GeminiLiveSession:
         self._latest_usage_metadata: dict[str, Any] | None = None
         self._conversation_started = False
         self._reconnect_delays = (1.0, 2.0, 4.0)
-        self._response_hold_task: asyncio.Task[None] | None = None
-        self._focus_solicited_response = False
-        self._focus_output_suppressed = False
-        self._allowed_audio_seen = False
-        self._expect_candidate_transcript = False
         self._resumption_update_count = 0
         self._vad = LocalVoiceActivityDetector()
-        self.focus_transition_ack_pending = False
+        self.focus = FocusController(
+            state, audio, self.logger, decisions or DecisionsClient(config.gemini_api_key),
+            self.config.focus_model, self._request_reply,
+        ) if state is not None else None
+
+    async def _request_reply(self) -> None:
+        if self._session is not None:
+            await self._session.send_client_content(
+                turns=types.Content(role="user", parts=[types.Part(text=(
+                    "Host: respond once now to the candidate's last question or handoff. "
+                    "Keep all hint and code inspection rules. Do not mention this instruction."
+                ))]), turn_complete=True,
+            )
 
     async def wait_ready(self, timeout: float = 20.0) -> None:
         await asyncio.wait_for(self.ready_event.wait(), timeout=timeout)
@@ -354,6 +363,8 @@ class GeminiLiveSession:
         finally:
             self._session = None
             await self._cancel_child_tasks()
+            if self.focus:
+                await self.focus.decisions.close()
             suppressed_blocks = self.audio.suppressed_input_blocks
             if suppressed_blocks:
                 self.logger.log(
@@ -466,9 +477,10 @@ class GeminiLiveSession:
             for task in (self._sender_task, self._receiver_task)
             if task is not None
         ]
-        if self._response_hold_task is not None:
-            tasks.append(self._response_hold_task)
-            self._response_hold_task = None
+        if self.focus:
+            decision = self.focus.reset()
+            if decision:
+                tasks.append(decision)
         self._sender_task = None
         self._receiver_task = None
         for task in tasks:
@@ -491,10 +503,14 @@ class GeminiLiveSession:
             events = self._vad.process_chunk(audio, typing_active=typing_active)
             for event_type, payload in events:
                 if event_type == "activity_start":
+                    if self.focus:
+                        self.focus.start()
                     await session.send_realtime_input(activity_start=types.ActivityStart())
                 elif event_type == "audio" and payload:
                     await session.send_realtime_input(audio=types.Blob(data=payload, mime_type=mime_type))
                 elif event_type == "activity_end":
+                    if self.focus:
+                        self.focus.end()
                     await session.send_realtime_input(activity_end=types.ActivityEnd())
 
     async def _receive_messages(self, session: Any) -> None:
@@ -531,20 +547,6 @@ class GeminiLiveSession:
                 result = await self.tool_handler(name, args)
             except Exception as exc:  # noqa: BLE001 - return a safe tool error to Gemini.
                 result = {"error": str(exc) or "The interview tool failed."}
-            if (
-                name == "set_interaction_mode"
-                and isinstance(result, dict)
-                and result.get("ok") is True
-            ):
-                mode = str(result.get("interactionMode"))
-                self.logger.log("interaction_mode_changed", {"mode": mode, "source": "voice"})
-                if mode == InteractionMode.FOCUS.value:
-                    self.focus_transition_ack_pending = True
-                    self._focus_solicited_response = True
-                else:
-                    self.focus_transition_ack_pending = False
-                    self._release_response_hold(reason="focus_mode_exited")
-                    self._focus_solicited_response = True
             self.logger.log(
                 "tool_response",
                 {
@@ -562,79 +564,7 @@ class GeminiLiveSession:
         await session.send_tool_response(function_responses=responses)
         return True
 
-    @property
-    def _focus_active(self) -> bool:
-        return self.state is not None and self.state.interaction_mode is InteractionMode.FOCUS
-
-    def _audio_is_held(self) -> bool:
-        return self.audio.output_held
-
-    def _cancel_response_hold(self, *, clear_output: bool, reason: str) -> None:
-        task = self._response_hold_task
-        self._response_hold_task = None
-        if task is not None and not task.done():
-            task.cancel()
-        was_held = self._audio_is_held()
-        if clear_output:
-            self.audio.clear_output()
-        elif was_held:
-            self.audio.release_model_output()
-        if was_held:
-            self.logger.log("response_hold_cancelled", {"reason": reason})
-
-    def _release_response_hold(self, *, reason: str) -> None:
-        task = self._response_hold_task
-        self._response_hold_task = None
-        if task is not None and not task.done() and task is not asyncio.current_task():
-            task.cancel()
-        was_held = self._audio_is_held()
-        self.audio.release_model_output()
-        if was_held:
-            self.logger.log("response_hold_released", {"reason": reason})
-
-    def _start_response_hold(self) -> None:
-        self._cancel_response_hold(clear_output=False, reason="new_candidate_fragment")
-        self.audio.hold_model_output()
-        self.logger.log("response_held", {"seconds": RESPONSE_HOLD_SECONDS})
-        self._response_hold_task = asyncio.create_task(
-            self._release_after_grace_period(),
-            name="response-hold",
-        )
-
-    async def _release_after_grace_period(self) -> None:
-        try:
-            await asyncio.sleep(RESPONSE_HOLD_SECONDS)
-        except asyncio.CancelledError:
-            return
-        self._release_response_hold(reason="grace_period_elapsed")
-
-    def _handle_candidate_transcript(self, text: str) -> None:
-        # A later transcript fragment supersedes any response generated for the
-        # earlier fragment, even if the server has not sent interrupted yet.
-        if self._audio_is_held():
-            self._cancel_response_hold(clear_output=True, reason="candidate_resumed")
-        quick_response = (
-            permits_focus_response(text) if self._focus_active else permits_quick_response(text)
-        )
-        self._expect_candidate_transcript = False
-        if self._focus_active:
-            self._focus_solicited_response = quick_response
-            self.focus_transition_ack_pending = False
-            self._cancel_response_hold(clear_output=True, reason="focus_mode")
-        elif quick_response:
-            self._release_response_hold(reason="explicit_question_or_handoff")
-        else:
-            self._start_response_hold()
-
-    def _output_is_allowed(self) -> bool:
-        return (
-            not self._focus_active
-            or self._focus_solicited_response
-            or self.focus_transition_ack_pending
-        )
-
     def _process_message(self, message: Any, *, tool_call_pending: bool = False) -> None:
-        interrupted = False
         usage = getattr(message, "usage_metadata", None)
         if usage is not None:
             usage_metadata = usage.model_dump(exclude_none=True)
@@ -658,57 +588,33 @@ class GeminiLiveSession:
             self.logger.log("go_away", {"timeLeft": go_away.time_left})
 
         server_content = getattr(message, "server_content", None)
-        if server_content is not None:
-            if server_content.interrupted:
-                interrupted = True
-                self._cancel_response_hold(clear_output=True, reason="model_interrupted")
-                self._allowed_audio_seen = False
-                self._focus_output_suppressed = False
-                self.focus_transition_ack_pending = False
-                self.logger.log("model_interrupted")
-            if server_content.input_transcription and server_content.input_transcription.text:
-                input_text = server_content.input_transcription.text
-                self.logger.log(
-                    "input_transcript",
-                    {"text": input_text},
-                )
-                self._handle_candidate_transcript(input_text)
-            if server_content.output_transcription and server_content.output_transcription.text:
-                output_text = server_content.output_transcription.text
-                if self._output_is_allowed():
-                    self.logger.log(
-                        "output_transcript",
-                        {"text": output_text},
-                    )
-                elif not self._focus_output_suppressed:
-                    self._focus_output_suppressed = True
-                    self.logger.log("focus_output_suppressed")
-
-        audio = getattr(message, "data", None)
-        if audio and not interrupted:
-            if self._expect_candidate_transcript:
-                self._expect_candidate_transcript = False
-                if not self._focus_active:
-                    self._start_response_hold()
-            if self._output_is_allowed():
-                self.audio.write_model_audio(audio)
-                self._allowed_audio_seen = True
-            elif not self._focus_output_suppressed:
-                self._focus_output_suppressed = True
-                self.logger.log("focus_output_suppressed")
-        if (
-            server_content is not None
-            and server_content.turn_complete
-            and not interrupted
-        ):
-            if self._allowed_audio_seen:
+        interrupted = bool(server_content and server_content.interrupted)
+        if interrupted:
+            self.logger.log("model_interrupted")
+            if self.focus:
+                if not self.focus.speaking:
+                    self.focus.reset()
+            else:
+                self.audio.clear_output()
+        candidate = server_content and server_content.input_transcription
+        if candidate and candidate.text:
+            self.logger.log("input_transcript", {"text": candidate.text})
+            if self.focus:
+                self.focus.transcript(candidate.text)
+        output = server_content and server_content.output_transcription
+        data = getattr(message, "data", None)
+        complete = bool(server_content and server_content.turn_complete and not tool_call_pending)
+        if self.focus:
+            if not interrupted:
+                self.focus.receive(data, output and output.text, complete)
+        else:
+            # Standalone Live sessions without an interview state.
+            if output and output.text:
+                self.logger.log("output_transcript", {"text": output.text})
+            if data and not interrupted:
+                self.audio.write_model_audio(data)
+            if complete and not interrupted:
                 self.audio.finish_model_turn()
-                self.focus_transition_ack_pending = False
-            if self._allowed_audio_seen or self._focus_output_suppressed or not tool_call_pending:
-                self._focus_solicited_response = False
-                self._focus_output_suppressed = False
-                self._allowed_audio_seen = False
-                self._expect_candidate_transcript = True
 
     async def stop(self) -> None:
         """Stop microphone transmission, clear playback, and close the session."""
@@ -953,7 +859,13 @@ class HostSessionManager:
                 },
             )
 
+    def sustained_typing(self) -> None:
+        if self._live and self._live.focus:
+            self._live.focus.typing()
+
     def log_interaction_mode(self, source: str, state: InterviewState) -> None:
+        if source == "popup" and self._live and self._live.focus:
+            self._live.focus.override()
         if self._logger is not None:
             self._logger.log(
                 "interaction_mode_changed",

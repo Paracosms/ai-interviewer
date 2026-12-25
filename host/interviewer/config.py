@@ -74,6 +74,7 @@ class HostConfig:
     env_file: Path
     logs_dir: Path
     transcripts_dir: Path
+    focus_model: str = "gemini-decision-2"
     host_version: str = HOST_VERSION
 
 
@@ -181,6 +182,7 @@ def load_config(
             str(values.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL) or "").strip()
             or DEFAULT_GEMINI_MODEL
         ),
+        focus_model=_optional_text(values, "GEMINI_FOCUS_MODEL") or "gemini-decision-2",
         gemini_voice=gemini_voice,
         gemini_thinking_level=thinking_level,
         local_host=local_host,

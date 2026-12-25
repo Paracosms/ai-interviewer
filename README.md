@@ -44,6 +44,7 @@ Edit `host/.env` and add the key. The default configuration is:
 ```dotenv
 GEMINI_API_KEY=...
 GEMINI_MODEL=gemini-live-1
+GEMINI_FOCUS_MODEL=gemini-decision-2
 GEMINI_VOICE=Kore
 GEMINI_THINKING_LEVEL=minimal
 LOCAL_HOST=127.0.0.1
@@ -80,8 +81,10 @@ extension ID below to call the launcher. No administrator access is needed.
 waits up to 100 seconds for it to listen, checks its protocol and session state,
 then rechecks the problem and editor. Windows audio device discovery can
 take a minute on a cold start. The popup can close during startup.
-**Stop Interview** ends the session. The server stays available for reuse
-until Windows sign-out or process exit, even after Firefox closes.
+**Stop Interview** ends the session, finishes transcript processing, and
+shuts down the local server. With automatic launch enabled, **Start Interview**
+starts a fresh host with the latest code and settings. If you launch manually,
+run `run.ps1` again before the next interview.
 
 Under **Advanced → Local server**, disable automatic launch to use manual
 startup. **Browse** opens the Windows folder picker (requires Python with
@@ -178,8 +181,11 @@ extension.
 11. Say that you are implementing, explaining while coding, or thinking out
     loud to enter Focus mode, or use **Enter Focus** in the popup. The
     interviewer remains silent until a direct question or an explicit handoff.
-12. Ambiguous spoken statements receive a ten-second grace period; direct
-    questions and explicit handoffs may receive a prompt response.
+12. Two seconds of sustained editor activity also enters Focus. A direct
+    question allows one answer. Say "I'm done" or "ready to test" to move to
+    testing, or "resume conversation" to discuss without advancing the phase.
+    Silence alone never exits Focus. Popup changes cancel the pending reply
+    and take priority until the next utterance or a new typing burst.
 13. Edit code normally on either site. Debounced full-buffer updates go to the
     localhost host.
 14. Click **Stop Interview** when finished.
@@ -201,9 +207,19 @@ The popup and session status report the analysis failure separately from the
 Live session status. No paid fallback is attempted, and no source list is
 created or stored.
 
+The host sends recent transcript excerpts and editor activity metadata to
+[Gemini Decision 2](https://ai.google.dev/gemini-api/docs/decisions) through the
+Decisions API for each spoken turn that needs classification.
+`GEMINI_FOCUS_MODEL` must support Decisions choice questions. This uses
+additional Gemini API quota. The host buffers Live audio during classification
+and falls back to local rules after 1.5 seconds or a model error. In Focus the
+fallback allows clear directed requests and explicit handoffs. Check
+`focus_decision` and `focus_decision_error` in the session log to see the
+intent, response permission, latency and fallback source.
+
 The host sends the problem, current code when requested by the model tool,
 microphone audio, private interviewer dossier, and conversation context to
-Gemini. The Live session enables server VAD, input/output transcription, native
+Gemini. The Live session uses local voice activity detection, input/output transcription, native
 audio, conservative response holding, focus-mode output suppression,
 context-window compression, and session resumption. One
 JSONL log with machine-local timestamps is written under `host/logs/` per

@@ -72,6 +72,8 @@ class InterviewState:
     interview_phase: InterviewPhase = "warmup"
     last_hint_level: int = 0
     typing_active_until: float = 0.0
+    typing_started: float | None = None
+    ignore_typing_burst: bool = False
     code_sync_status: str = "connected"
 
     @property
@@ -83,9 +85,13 @@ class InterviewState:
             InterviewStatus.STOPPING,
         }
 
-    def mark_typing_activity(self, now: float | None = None) -> None:
+    def mark_typing_activity(self, now: float | None = None) -> bool:
         timestamp = time.monotonic() if now is None else float(now)
+        if self.typing_started is None or not self.candidate_is_typing(timestamp):
+            self.typing_started = timestamp
+            self.ignore_typing_burst = False
         self.typing_active_until = timestamp + 1.5
+        return not self.ignore_typing_burst and timestamp - self.typing_started >= 2.0
 
     def candidate_is_typing(self, now: float | None = None) -> bool:
         timestamp = time.monotonic() if now is None else float(now)
@@ -134,6 +140,8 @@ class InterviewState:
         self.interview_phase = "warmup"
         self.last_hint_level = 0
         self.typing_active_until = 0.0
+        self.typing_started = None
+        self.ignore_typing_burst = False
         self.code_sync_status = "connected"
 
     def mark_running(self, *, gemini_connected: bool = True) -> None:
@@ -233,8 +241,6 @@ class InterviewState:
             resolved = mode if isinstance(mode, InteractionMode) else InteractionMode(mode)
         except ValueError as exc:
             raise StateError("Interaction mode must be conversation or focus.") from exc
-        if self.interaction_mode == InteractionMode.FOCUS and resolved == InteractionMode.CONVERSATION:
-            self.interview_phase = "testing"
         self.interaction_mode = resolved
         return resolved
 
@@ -259,6 +265,8 @@ class InterviewState:
         self.interview_phase = "warmup"
         self.last_hint_level = 0
         self.typing_active_until = 0.0
+        self.typing_started = None
+        self.ignore_typing_burst = False
         self.code_sync_status = "connected"
 
     def elapsed_seconds(self, *, now: float | None = None) -> float:

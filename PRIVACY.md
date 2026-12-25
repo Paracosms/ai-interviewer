@@ -15,6 +15,11 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
   requested through the interview tools, microphone audio, and conversation
   context to the configured Gemini Live model. If analysis fails, the Live
   interview continues neutrally and no paid fallback is attempted.
+- The host also sends the latest candidate utterance, up to six recent
+  transcript excerpts, interview mode and phase, typing status and time since
+  the last edit to the Gemini Decisions API (Gemini Decision 2 by default). These requests omit
+  raw audio and editor contents. Intent, mode, latency and fallback events
+  are recorded in the local session log.
 - The user is responsible for accepting Google's free-tier data handling before
   using a Gemini API key with this project.
 - The Gemini API key remains in the local `host/.env` file and is never sent to

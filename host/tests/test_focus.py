@@ -1,0 +1,158 @@
+"""Exercise real playback gating with deterministic Gemini responses."""
+
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from interviewer.audio_io import AudioIO
+from interviewer.focus import FocusController
+from interviewer.state import InterviewState, InterviewStatus
+
+pytestmark = pytest.mark.asyncio
+
+
+def controller(intent="question", mode="focus"):
+    state = InterviewState(status=InterviewStatus.RUNNING, interview_phase="implementation")
+    state.set_interaction_mode(mode)
+    response = {"answers": {"intent": {"type": "choice", "choice": intent}}}
+    decisions = SimpleNamespace(evaluate=AsyncMock(return_value=response))
+    return FocusController(state, AudioIO(), Mock(), decisions, "gemini-decision-2", AsyncMock())
+
+
+async def speak(gate, text, data=b"pcm!"):
+    gate.start()
+    gate.transcript(text)
+    gate.end()
+    gate.receive(data, "reply", True)
+    assert gate.audio.output_buffer.read(4) == b""
+    await gate.task
+
+
+@pytest.mark.parametrize("intent", ["implement", "quiet"])
+async def test_silent_entry(intent):
+    gate = controller(intent, "conversation")
+    await speak(gate, "Let me work through this.")
+    assert gate.focused
+    assert not gate.audio.output_held
+    assert len(gate.audio.output_buffer) == 0
+
+
+async def test_fragments_single_response_and_no_second_reply():
+    gate = controller()
+    gate.start()
+    gate.transcript("What am I missing?")
+    gate.transcript(" I have never done this before.")
+    gate.end()
+    gate.receive(b"pcm!", None, True)
+    assert gate.audio.output_buffer.read(4) == b""
+    await gate.task
+    request = gate.decisions.evaluate.call_args.args[0]
+    assert request["model"] == "gemini-decision-2"
+    assert request["questions"]["intent"]["type"] == "choice"
+    assert "self_talk" in request["questions"]["intent"]["criteria"]
+    assert json.loads(request["input"])["candidate"].endswith("missing? I have never done this before.")
+    assert gate.focused and gate.audio.output_buffer.read(4) == b"pcm!"
+    gate.receive(b"oops", None, True)
+    assert len(gate.audio.output_buffer) == 0
+
+
+@pytest.mark.parametrize("text,phase", [
+    ("Okay, we're done.", "testing"), ("Ready to test!", "testing"),
+    ("Resume conversation.", "implementation"),
+])
+async def test_explicit_handoff_without_classifier(text, phase):
+    gate = controller("self_talk")
+    await speak(gate, text)
+    assert not gate.focused and gate.state.interview_phase == phase
+    gate.decisions.evaluate.assert_not_called()
+    assert gate.audio.output_buffer.read(4) == b"pcm!"
+
+
+async def test_implicit_handoff():
+    gate = controller("complete")
+    await speak(gate, "And that should work.")
+    assert not gate.focused and gate.state.interview_phase == "testing"
+
+
+@pytest.mark.parametrize("text,answer", [
+    ("Why isn't this working?", False), ("Can you explain the constraint?", True),
+    ("I'm done with just this loop.", False), ("Can you give me a moment?", False),
+])
+async def test_failure_does_not_open_focus(text, answer):
+    gate = controller()
+    gate.decisions.evaluate.side_effect = TimeoutError()
+    await speak(gate, text)
+    assert gate.focused and bool(len(gate.audio.output_buffer)) == answer
+
+
+async def test_popup_and_new_speech_cancel_decisions():
+    gate = controller("complete")
+    for cancel in (gate.override, gate.start):
+        gate.start()
+        gate.transcript("That looks right.")
+        gate.end()
+        gate.receive(b"stale", None, False)
+        task = gate.task
+        cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert gate.focused and not len(gate.audio.output_buffer)
+    gate.reset()
+
+
+async def test_retry_only_once_for_silent_turn():
+    gate = controller()
+    await speak(gate, "Could you repeat that?", data=None)
+    await asyncio.sleep(0.01)
+    gate.request_reply.assert_awaited_once()
+    gate.receive(None, None, True)
+    gate.receive(b"oops", None, True)
+    assert not len(gate.audio.output_buffer)
+    await asyncio.gather(gate.reset(), return_exceptions=True)
+
+
+async def test_typing_and_manual_resume():
+    gate = controller(mode="conversation")
+    state = gate.state
+    assert not state.mark_typing_activity(0)
+    assert not state.mark_typing_activity(1)
+    assert state.mark_typing_activity(2)
+    gate.typing()
+    assert gate.focused
+    state.set_interaction_mode("conversation")
+    state.mark_typing_activity()
+    gate.override()
+    assert not state.mark_typing_activity(state.typing_active_until - 0.1)
+    assert not gate.focused and state.interview_phase == "implementation"
+
+
+async def test_decisions_rest_contract(monkeypatch):
+    from unittest.mock import MagicMock
+    from interviewer.focus import DecisionsClient
+
+    http = MagicMock()
+    http.close = AsyncMock()
+    response = http.post.return_value.__aenter__.return_value
+    response.json = AsyncMock(return_value={
+        "answers": {"intent": {"type": "choice", "choice": "question", "confidence": 0.98}}
+    })
+    monkeypatch.setattr("interviewer.focus.aiohttp.ClientSession", lambda: http)
+    gate = controller()
+    gate.decisions = DecisionsClient("test-key")
+    await speak(gate, "Can you clarify?")
+    assert gate.audio.output_buffer.read(4) == b"pcm!"
+    call = http.post.call_args
+    assert call.args == ("https://generativelanguage.googleapis.com/v1beta/decisions",)
+    assert call.kwargs["headers"] == {"x-goog-api-key": "test-key"}
+    assert call.kwargs["json"]["model"] == "gemini-decision-2"
+    assert set(call.kwargs["json"]) == {"model", "input", "questions"}
+    await gate.decisions.close()
+    http.close.assert_awaited_once()
+
+
+async def test_unknown_choice_keeps_focus_silent():
+    gate = controller("unexpected")
+    await speak(gate, "Hmm, what now?")
+    assert gate.focused and not len(gate.audio.output_buffer)

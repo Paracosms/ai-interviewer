@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import time
@@ -50,12 +51,15 @@ class HostRuntime:
     state: InterviewState
     hint_gate: HintGate
     controller: "SessionController"
+    shutdown: asyncio.Event | None = None
 
 
 class SessionController(Protocol):
     async def start(self, payload: dict[str, Any], state: InterviewState) -> None: ...
     async def stop(self) -> None: ...
     def log_code_update(self, result: str, state: InterviewState) -> None: ...
+    def sustained_typing(self) -> None: ...
+
     def log_interaction_mode(self, source: str, state: InterviewState) -> None: ...
     def get_volume(self) -> float: ...
     def set_volume(self, value: float) -> None: ...
@@ -262,6 +266,8 @@ async def session_start(request: web.Request) -> web.Response:
     except ApiError as exc:
         return _json_response({"ok": False, "error": exc.message}, status=exc.status)
 
+    if runtime.shutdown and (runtime.shutdown.is_set() or runtime.state.status is InterviewStatus.STOPPING):
+        return _json_response({"ok": False, "error": "The host is shutting down."}, status=503)
     if runtime.state.is_active:
         runtime.state.mark_stopping()
         try:
@@ -351,7 +357,8 @@ async def session_activity(request: web.Request) -> web.Response:
     if not runtime.state.is_active:
         return _json_response({"ok": False, "error": "No interview is running."}, status=409)
 
-    runtime.state.mark_typing_activity()
+    if runtime.state.mark_typing_activity():
+        runtime.controller.sustained_typing()
     return _json_response({"ok": True, "status": "accepted"})
 
 
@@ -383,6 +390,8 @@ async def session_stop(request: web.Request) -> web.Response:
             status=502,
         )
     runtime.state.stop()
+    if runtime.shutdown is not None:
+        runtime.shutdown.set()
     return _json_response({"ok": True, "status": "stopped"})
 
 

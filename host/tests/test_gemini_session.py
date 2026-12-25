@@ -270,6 +270,14 @@ def test_turn_complete_marks_buffer_to_drain_short_audio(tmp_path: Path) -> None
     assert audio.output_buffer.read(8) == b"tail"
 
 
+def decision_client(intent):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    response = {"answers": {"intent": {"type": "choice", "choice": intent}}}
+    return SimpleNamespace(evaluate=AsyncMock(return_value=response), close=AsyncMock())
+
+
 @pytest.mark.asyncio
 async def test_ambiguous_transcript_holds_response_until_question_arrives(tmp_path: Path) -> None:
     audio = AudioIO()
@@ -279,16 +287,18 @@ async def test_ambiguous_transcript_holds_response_until_question_arrives(tmp_pa
         system_instruction="test",
         logger=SessionJsonLogger(tmp_path / "logs"),
         client=object(),
+        decisions=decision_client("question"),
         state=make_running_state(),
     )
-    live._handle_candidate_transcript("I think the loop should um")
+    live.focus.transcript("I think the loop should um")
     assert audio.output_held is True
-    live._handle_candidate_transcript("Can I assume the input is nonempty?")
-    await asyncio.sleep(0)
+    live.focus.transcript("Can I assume the input is nonempty?")
+    await live.focus.task
     assert audio.output_held is False
 
 
-def test_focus_mode_drops_unsolicited_output_but_allows_a_direct_question(tmp_path: Path) -> None:
+@pytest.mark.asyncio
+async def test_focus_mode_drops_unsolicited_output_but_allows_a_direct_question(tmp_path: Path) -> None:
     state = make_running_state()
     state.set_interaction_mode("focus")
     audio = AudioIO()
@@ -298,6 +308,7 @@ def test_focus_mode_drops_unsolicited_output_but_allows_a_direct_question(tmp_pa
         system_instruction="test",
         logger=SessionJsonLogger(tmp_path / "logs"),
         client=object(),
+        decisions=decision_client("question"),
         state=state,
     )
     audio_message = types.LiveServerMessage(
@@ -320,10 +331,12 @@ def test_focus_mode_drops_unsolicited_output_but_allows_a_direct_question(tmp_pa
             turn_complete=True,
         )
     ))
+    await live.focus.task
     assert len(audio.output_buffer) == 4
 
 
-def test_permitted_focus_audio_streams_without_transcription_dependency(tmp_path: Path) -> None:
+@pytest.mark.asyncio
+async def test_permitted_focus_audio_streams_without_transcription_dependency(tmp_path: Path) -> None:
     state = make_running_state()
     state.set_interaction_mode("focus")
     audio = AudioIO()
@@ -333,6 +346,7 @@ def test_permitted_focus_audio_streams_without_transcription_dependency(tmp_path
         system_instruction="test",
         logger=SessionJsonLogger(tmp_path / "logs"),
         client=object(),
+        decisions=decision_client("question"),
         state=state,
     )
 
@@ -349,6 +363,7 @@ def test_permitted_focus_audio_streams_without_transcription_dependency(tmp_path
     ))
     assert len(audio.output_buffer) == len(b"direct-pcm")
 
+    await live.focus.task
     # Clear for next scenario
     audio.clear_output()
 
@@ -363,6 +378,7 @@ def test_permitted_focus_audio_streams_without_transcription_dependency(tmp_path
     live._process_message(types.LiveServerMessage(
         server_content=types.LiveServerContent(turn_complete=True)
     ))
+    await live.focus.task
     # Late transcript arriving after turn_complete
     live._process_message(types.LiveServerMessage(
         server_content=types.LiveServerContent(
@@ -372,7 +388,8 @@ def test_permitted_focus_audio_streams_without_transcription_dependency(tmp_path
     assert len(audio.output_buffer) == len(b"early-audio")
 
 
-def test_focus_mode_drops_self_talk_and_does_not_gate_on_silence_transcription(tmp_path: Path) -> None:
+@pytest.mark.asyncio
+async def test_focus_mode_drops_self_talk_and_does_not_gate_on_silence_transcription(tmp_path: Path) -> None:
     state = make_running_state()
     state.set_interaction_mode("focus")
     audio = AudioIO()
@@ -382,9 +399,11 @@ def test_focus_mode_drops_self_talk_and_does_not_gate_on_silence_transcription(t
         system_instruction="test",
         logger=SessionJsonLogger(tmp_path / "logs"),
         client=object(),
+        decisions=decision_client("question"),
         state=state,
     )
 
+    live.focus.decisions = decision_client("self_talk")
     # Unfinished self-talk is rejected
     live._process_message(types.LiveServerMessage(
         server_content=types.LiveServerContent(
@@ -399,7 +418,9 @@ def test_focus_mode_drops_self_talk_and_does_not_gate_on_silence_transcription(t
             turn_complete=True,
         )
     ))
+    await live.focus.task
     assert len(audio.output_buffer) == 0
+    live.focus.decisions = decision_client("question")
 
     # Permitted question streams PCM directly without literal silence gating
     live._process_message(types.LiveServerMessage(
@@ -414,6 +435,7 @@ def test_focus_mode_drops_self_talk_and_does_not_gate_on_silence_transcription(t
             turn_complete=True,
         )
     ))
+    await live.focus.task
     assert len(audio.output_buffer) == len(b"spoken-pcm")
 
 

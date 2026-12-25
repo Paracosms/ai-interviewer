@@ -15,7 +15,7 @@ from .gemini_session import (
     GeminiSessionError,
     HostSessionManager,
 )
-from .http_api import create_app
+from .http_api import RUNTIME_KEY, create_app
 from .state import InterviewState
 
 
@@ -75,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 async def _serve_config(config, app, session_manager=None) -> None:
+    shutdown = asyncio.Event()
+    app[RUNTIME_KEY].shutdown = shutdown
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, host=config.local_host, port=config.local_port)
@@ -98,11 +100,15 @@ async def _serve_config(config, app, session_manager=None) -> None:
     print(f"Audio output: {config.audio_output_device or 'Windows default'}")
     print("Status: ready")
     try:
-        await asyncio.Event().wait()
+        await shutdown.wait()
     finally:
-        if session_manager is not None:
-            await session_manager.stop()
-        await runner.cleanup()
+        # Drain the stop response before exiting. The endpoint already awaited
+        # session cleanup, including transcript generation, on a normal stop.
+        try:
+            if session_manager is not None and not shutdown.is_set():
+                await session_manager.stop()
+        finally:
+            await runner.cleanup()
 
 
 if __name__ == "__main__":

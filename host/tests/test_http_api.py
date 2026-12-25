@@ -1,6 +1,10 @@
+import asyncio
 import socket
+from dataclasses import replace
+from unittest.mock import AsyncMock
 
 import pytest
+from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from interviewer.__main__ import _serve_config
@@ -299,6 +303,39 @@ async def test_ordinary_browser_origin_is_rejected(tmp_path):
         assert response.status == 403
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_stop_drains_response_and_allows_fresh_host(tmp_path, monkeypatch):
+    config = replace(make_config(tmp_path), local_port=0)
+    start_site = web.TCPSite.start
+    ports = asyncio.Queue()
+
+    async def notify_started(site):
+        await start_site(site)
+        ports.put_nowait(site._runner.addresses[0][1])
+
+    monkeypatch.setattr(web.TCPSite, "start", notify_started)
+    async with ClientSession() as client:
+        for _ in range(2):
+            controller = FakeController()
+            controller.stop = AsyncMock()
+            app = create_app(config, controller=controller)
+            server = asyncio.create_task(_serve_config(config, app, controller))
+            try:
+                port = await asyncio.wait_for(ports.get(), 5)
+                config = replace(config, local_port=port)
+                base = f"http://127.0.0.1:{port}"
+                async with client.post(base + "/session/start", json=start_payload()) as response:
+                    assert response.status == 200
+                async with client.post(base + "/session/stop", json={}) as response:
+                    assert await response.json() == {"ok": True, "status": "stopped"}
+                await asyncio.wait_for(server, 5)
+                controller.stop.assert_awaited_once()
+            finally:
+                if not server.done():
+                    server.cancel()
+                    await asyncio.gather(server, return_exceptions=True)
 
 
 @pytest.mark.asyncio
