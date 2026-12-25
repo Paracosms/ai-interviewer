@@ -9,7 +9,8 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from interviewer.__main__ import _serve_config
 from interviewer.config import load_config
-from interviewer.http_api import create_app
+from interviewer.focus import INTENT
+from interviewer.http_api import RUNTIME_KEY, create_app
 
 
 def make_config(tmp_path):
@@ -84,6 +85,40 @@ async def test_health_and_status_endpoints(tmp_path):
         assert status_body["model"] == "gemini-live-1"
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_decisions_follow_completed_calls_and_clear_when_stopped(tmp_path):
+    app = make_app(make_config(tmp_path))
+    state = app[RUNTIME_KEY].state
+    async with TestClient(TestServer(app)) as client:
+        await client.post("/session/start", json=start_payload())
+        initial = await (await client.get("/session/decisions")).json()
+        assert initial["running"] and initial["decision"] is None
+        assert initial["criteria"] == INTENT["criteria"]
+        assert initial["model"] == "gemini-decision-2"
+        assert "code" not in initial and "history" not in initial
+
+        async def follow(revision):
+            response = await client.get(f"/session/decisions?after={revision}")
+            assert response.headers["Cache-Control"] == "no-store"
+            return await response.json()
+
+        pending = asyncio.create_task(follow(initial["revision"]))
+        await asyncio.sleep(0.05)
+        assert not pending.done()
+        decision = {"choice": "quiet", "probabilities": {"quiet": 1}, "source": "gemini"}
+        state.publish_decision(decision)
+        update = await asyncio.wait_for(pending, timeout=1)
+        assert update["decision"] == decision
+        assert update["revision"] != initial["revision"]
+        assert (await (await client.get("/session/decisions")).json()) == update
+
+        pending = asyncio.create_task(follow(update["revision"]))
+        await client.post("/session/stop", json={})
+        stopped = await asyncio.wait_for(pending, timeout=1)
+        assert not stopped["running"] and stopped["decision"] is None
+        assert state.latest_decision is None
 
 
 @pytest.mark.asyncio

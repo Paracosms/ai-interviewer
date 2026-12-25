@@ -270,6 +270,15 @@
     if (type === "GET_HOST_STATUS") {
       return requestHost("/session/status");
     }
+    if (type === "GET_DECISIONS") {
+      if (sender.url !== browser.runtime.getURL("popup/decisions.html")) {
+        return { ok: false, error: "Open Decision Classifications to view results." };
+      }
+      const waiting = Number.isSafeInteger(message.after);
+      const query = waiting ? `?after=${message.after}` : "";
+      // The host waits up to 15 seconds for a new decision.
+      return requestHost(`/session/decisions${query}`, { timeoutMs: waiting ? 18000 : REQUEST_TIMEOUT_MS });
+    }
     if (type === "GET_AUDIO_VOLUME") {
       return requestHost("/audio/volume");
     }

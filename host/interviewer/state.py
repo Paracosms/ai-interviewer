@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from .hint_gate import HINT_WARMUP_SECONDS, HintGate, InterviewPhase
@@ -75,6 +76,16 @@ class InterviewState:
     typing_started: float | None = None
     ignore_typing_burst: bool = False
     code_sync_status: str = "connected"
+    latest_decision: dict[str, object] | None = None
+    decision_revision: int = 0
+    decision_changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
+
+    def publish_decision(self, decision: dict[str, object] | None) -> None:
+        """Wake current viewers, including when clearing a finished session."""
+        self.latest_decision = decision
+        self.decision_revision += 1
+        self.decision_changed.set()
+        self.decision_changed.clear()
 
     @property
     def is_active(self) -> bool:
@@ -123,6 +134,7 @@ class InterviewState:
 
         timestamp = time.monotonic() if now is None else float(now)
         self.status = InterviewStatus.STARTING
+        self.publish_decision(None)
         self.started_at_monotonic = timestamp
         self.problem_url = page_url
         self.problem_title = problem_title
@@ -164,10 +176,12 @@ class InterviewState:
     def mark_stopping(self) -> None:
         if self.is_active:
             self.status = InterviewStatus.STOPPING
+            self.publish_decision(None)
             self.gemini_connected = False
 
     def mark_error(self, message: str) -> None:
         self.status = InterviewStatus.ERROR
+        self.publish_decision(None)
         self.gemini_connected = False
         self.last_error = message
 
@@ -248,6 +262,7 @@ class InterviewState:
         """Clear live interview context after the session has been stopped."""
 
         self.status = InterviewStatus.STOPPED
+        self.publish_decision(None)
         self.started_at_monotonic = None
         self.problem_url = None
         self.problem_title = None

@@ -11,19 +11,20 @@
   box-sizing: border-box;
 }
 
-html {
+.toolbar-popup,
+.toolbar-popup body {
   width: 330px;
   min-width: 330px;
   max-width: 330px;
+}
+
+html {
   overflow-x: hidden;
   scrollbar-color: #4b5563 #111827;
   scrollbar-width: thin;
 }
 
 body {
-  width: 330px;
-  min-width: 330px;
-  max-width: 330px;
   margin: 0;
   background: #111827;
   overflow-x: hidden;
@@ -75,11 +76,25 @@ h2 {
   gap: 8px;
 }
 
-.volume-row {
+.volume-row,
+.launcher-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.launcher-row {
+  margin-bottom: 8px;
+}
+
+.launcher-row h2 {
+  margin: 0;
+}
+
+#show-decisions {
+  font-size: 12px;
+  padding: 4px 8px;
 }
 
 .volume-row output {

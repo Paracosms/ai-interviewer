@@ -114,6 +114,20 @@ test("all host requests use the currently stored port", async () => {
   assert.ok(background.requests.every((url) => url.startsWith("http://127.0.0.1:8766/")));
 });
 
+test("only the decision window can follow results on the configured host port", async () => {
+  const { listener, storage, requests } = loadBackground();
+  const viewer = { url: "moz-extension://test/popup/decisions.html" };
+  const message = { type: "GET_DECISIONS" };
+  storage.hostPort = 8766;
+  assert.equal((await listener(message, { url: start.payload.pageUrl })).ok, false);
+  await listener(message, viewer);
+  await listener({ ...message, after: 0 }, viewer);
+  assert.deepEqual(requests, [
+    "http://127.0.0.1:8766/session/decisions",
+    "http://127.0.0.1:8766/session/decisions?after=0",
+  ]);
+});
+
 test("host-offline errors identify the configured port", async () => {
   const background = loadBackground(async () => {
     throw new Error("connection refused");
@@ -258,6 +272,7 @@ test("practice remains local across background suspension and exports ordered fu
   assert.equal((await listener(begin)).ok, true);
   assert.equal((await listener(begin)).ok, false);
   assert.equal((await listener(start)).ok, false);
+  await listener({ type: "GET_DECISIONS" }, { url: "moz-extension://test/popup/decisions.html" });
   await listener({ type: "CODE_UPDATE", payload: start.payload }, tab);
   await listener({ type: "TYPING_ACTIVITY" }, tab);
   assert.deepEqual(requests, []);

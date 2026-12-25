@@ -167,7 +167,7 @@ class FocusController:
         if not self.pending:
             self.reset()
 
-    async def classify(self) -> str:
+    async def classify(self) -> tuple[str, dict[str, float]]:
         context = {
             "mode": self.state.interaction_mode.value,
             "phase": self.state.current_interview_phase(),
@@ -183,12 +183,20 @@ class FocusController:
         choice = answer["choice"]
         if answer["type"] != "choice" or choice not in INTENT["criteria"]:
             raise ValueError("Invalid intent from Decisions API")
-        return choice
+        scores = answer.get("probabilities")
+        probabilities = {}
+        if isinstance(scores, dict):
+            for key in INTENT["criteria"]:
+                value = scores.get(key)
+                if type(value) in (int, float) and 0 <= value <= 1:
+                    probabilities[key] = value
+        return choice, probabilities
 
     async def decide(self) -> None:
         started = time.monotonic()
         await asyncio.sleep(0.12 if self.text else RESPONSE_HOLD_SECONDS)
         source = "local"
+        probabilities = {}
         local = fallback(self.text, self.focused)
         if not self.text.strip():
             intent = "wait"
@@ -196,7 +204,7 @@ class FocusController:
             intent = local
         else:
             try:
-                intent = await asyncio.wait_for(self.classify(), RESPONSE_HOLD_SECONDS - 0.12)
+                intent, probabilities = await asyncio.wait_for(self.classify(), RESPONSE_HOLD_SECONDS - 0.12)
                 source = "gemini"
             except Exception as exc:
                 source = "fallback"
@@ -207,6 +215,11 @@ class FocusController:
                 })
         if self.task is not asyncio.current_task() or not self.state.is_active:
             return
+        if source != "local":
+            self.state.publish_decision({
+                "choice": intent, "probabilities": probabilities,
+                "source": source, "updatedAt": round(time.time() * 1000),
+            })
         previous = self.state.interaction_mode.value
         if intent in ("implement", "quiet"):
             self.state.set_interaction_mode("focus")

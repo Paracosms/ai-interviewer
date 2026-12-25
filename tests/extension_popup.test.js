@@ -19,6 +19,7 @@ function makeElement() {
 
 async function loadPopup(offline = false, log = null) {
   const elementIds = [
+    "show-decisions",
     "host-folder", "auto-launch", "browse-host", "launcher-message",
     "host-port",
     "save-port",
@@ -49,9 +50,22 @@ async function loadPopup(offline = false, log = null) {
   const elements = Object.fromEntries(elementIds.map((id) => [id, makeElement()]));
   const intervals = [];
   const runtimeMessages = [];
+  const windows = [];
+  const views = [];
   let interactionMode = "conversation";
   let now = 0;
   const browser = {
+    extension: { getViews: () => views },
+    windows: {
+      async create(options) {
+        windows.push(options);
+        views.push({
+          location: { href: options.url },
+          browser: { windows: { getCurrent: async () => ({ id: 15 }) } },
+        });
+      },
+      async update(id, options) { windows.push({ id, ...options }); },
+    },
     tabs: {
       async query() {
         return [{ id: 42 }];
@@ -72,6 +86,7 @@ async function loadPopup(offline = false, log = null) {
       },
     },
     runtime: {
+      getURL: (name) => "moz-extension://test/" + name,
       async sendMessage(message) {
         runtimeMessages.push(message);
         if (message.type === "GET_LOG_STATUS") return { log };
@@ -145,12 +160,24 @@ async function loadPopup(offline = false, log = null) {
   return {
     elements,
     intervals,
+    windows,
     runtimeMessages,
     advance(milliseconds) {
       now += milliseconds;
     },
   };
 }
+
+test("Decision Classifications opens a popup window and reuses it", async () => {
+  const { elements, windows } = await loadPopup();
+  const button = elements["show-decisions"];
+  assert.equal(button.disabled, false);
+  await button.listeners.click();
+  assert.equal(windows[0].type, "popup");
+  assert.equal(windows[0].url, "moz-extension://test/popup/decisions.html");
+  await button.listeners.click();
+  assert.deepEqual(windows[1], { id: 15, focused: true });
+});
 
 test("offline start remains enabled and keeps launcher errors after refresh", async () => {
   const { elements } = await loadPopup(true);
@@ -165,6 +192,7 @@ test("offline practice uses Start Log and the shared Stop without any interview 
   runtimeMessages.length = 0;
   assert.equal(elements["start-log"].disabled, false);
   await elements["start-log"].listeners.click();
+  assert.equal(elements["show-decisions"].disabled, true);
   assert.equal(elements["start-interview"].disabled, true);
   assert.equal(elements["start-log"].disabled, true);
   assert.equal(elements["stop-interview"].disabled, false);
@@ -237,7 +265,7 @@ test("popup keeps diagnostics behind a closed Advanced disclosure", () => {
   );
 
   const advancedMarkup = popupHtml.slice(advancedStart, advancedEnd);
-  for (const id of ["host-port", "host-status", "last-error", "refresh-status"]) {
+  for (const id of ["host-port", "host-status", "last-error", "refresh-status", "show-decisions"]) {
     assert.ok(advancedMarkup.includes(`id="${id}"`), `${id} should be in Advanced`);
   }
   for (const id of ["volume", "voice", "start-interview", "start-log", "stop-interview", "toggle-focus"]) {

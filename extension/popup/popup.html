@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="toolbar-popup">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -67,7 +67,10 @@
       <summary>Advanced</summary>
       <div class="advanced-content">
         <section class="settings" aria-labelledby="launcher-heading">
-          <h2 id="launcher-heading">Local server</h2>
+          <div class="launcher-row">
+            <h2 id="launcher-heading">Local server</h2>
+            <button id="show-decisions" type="button" disabled>Decision Classifications</button>
+          </div>
           <label><input id="auto-launch" type="checkbox" checked> Automatically launch on Start Interview</label>
           <div class="folder-row">
             <input id="host-folder" aria-label="Server folder" readonly placeholder="Checking folder…">

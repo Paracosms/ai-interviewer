@@ -13,6 +13,7 @@ from aiohttp import web
 
 from . import HOST_VERSION, PROTOCOL_VERSION
 from .config import DEFAULT_GEMINI_VOICE, HostConfig, SUPPORTED_GEMINI_VOICES
+from .focus import INTENT
 from .hint_gate import HintGate
 from .state import (
     InterviewState,
@@ -256,6 +257,26 @@ async def session_status(request: web.Request) -> web.Response:
     return _json_response(payload)
 
 
+async def session_decisions(request: web.Request) -> web.Response:
+    runtime = _runtime(request)
+    state = runtime.state
+    # Send the first snapshot immediately. Subsequent requests wait for a
+    # completed classifier call, even if the winning intent hasn't changed.
+    if (state.is_active and state.status != InterviewStatus.STOPPING
+            and request.query.get("after") == str(state.decision_revision)):
+        try:
+            async with asyncio.timeout(15):
+                await state.decision_changed.wait()
+        except TimeoutError:
+            pass
+    running = state.is_active and state.status != InterviewStatus.STOPPING
+    return _json_response({
+        "ok": True, "running": running, "model": runtime.config.focus_model,
+        "criteria": INTENT["criteria"], "revision": state.decision_revision,
+        "decision": state.latest_decision if running else None,
+    })
+
+
 async def session_start(request: web.Request) -> web.Response:
     runtime = _runtime(request)
     try:
@@ -437,6 +458,7 @@ def create_app(
     app[RUNTIME_KEY] = runtime
     app.router.add_get("/health", health)
     app.router.add_get("/session/status", session_status)
+    app.router.add_get("/session/decisions", session_decisions)
     app.router.add_post("/session/start", session_start)
     app.router.add_post("/session/code", session_code)
     app.router.add_post("/session/mode", session_mode)

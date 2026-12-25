@@ -1,0 +1,106 @@
+header,
+.metadata {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+h1 {
+  margin: 0;
+}
+
+#status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #d1d5db;
+  font-size: 12px;
+}
+
+#status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #9ca3af;
+}
+
+#status.live::before {
+  background: #34d399;
+}
+
+.metadata {
+  margin-top: 4px;
+  color: #9ca3af;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+#intents {
+  padding: 0;
+  margin: 12px 0 0;
+  list-style: none;
+}
+
+li {
+  display: grid;
+  grid-template-columns: 78px 1fr 52px;
+  align-items: center;
+  gap: 3px 8px;
+  padding: 7px 0;
+  border-top: 1px solid #374151;
+  color: white;
+  font-size: 13px;
+  line-height: 17px;
+}
+
+li:nth-child(8n+1) { --color: #fb7185; }
+li:nth-child(8n+2) { --color: #fb923c; }
+li:nth-child(8n+3) { --color: #facc15; }
+li:nth-child(8n+4) { --color: #4ade80; }
+li:nth-child(8n+5) { --color: #2dd4bf; }
+li:nth-child(8n+6) { --color: #38bdf8; }
+li:nth-child(8n+7) { --color: #818cf8; }
+li:nth-child(8n+8) { --color: #c084fc; }
+
+.track,
+.bar {
+  display: block;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.track {
+  background: color-mix(in srgb, var(--color) 15%, #1f2937);
+}
+
+.bar {
+  background: var(--color);
+  transition: width 180ms ease-out;
+}
+
+.probability {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+li[aria-current="true"] .label,
+li[aria-current="true"] .probability {
+  font-weight: 700;
+}
+
+.prompt {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  line-height: 15px;
+  text-wrap: pretty;
+  color: #b5becd;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    transition: none;
+  }
+}

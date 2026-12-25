@@ -155,7 +155,7 @@ Build from the repository root:
 ```
 
 The script generates readable source artifacts under
-`extension/dist/leetcode_ai_interviewer-0.1.13.zip`, runs `web-ext lint`, and
+`extension/dist/leetcode_ai_interviewer-0.1.14.zip`, runs `web-ext lint`, and
 keeps the stable Gecko ID:
 
 ```text
@@ -238,6 +238,14 @@ fallback allows clear directed requests and explicit handoffs. Check
 `focus_decision` and `focus_decision_error` in the session log to see the
 intent, response permission, latency and fallback source.
 
+Open **Advanced → Decision Classifications** beside **Local server** to watch
+the latest result in a separate window. Each bar shows the probability for
+the intent described below it. The winning label and percentage appear in
+bold. The window updates after each model call and makes no extra Gemini
+requests. If the call fails, the window marks the local fallback and clears
+the percentages. Turns handled entirely by local rules leave the last result
+in place.
+
 The host sends the problem, current code when requested by the model tool,
 microphone audio, private interviewer dossier, and conversation context to
 Gemini. The Live session uses local voice activity detection, input/output transcription, native
@@ -265,6 +273,7 @@ node --check extension\page_bridge.js
 node --check extension\practice_capture.js
 node --check extension\practice_log.js
 node --check extension\popup\popup.js
+node --check extension\popup\decisions.js
 ```
 
 The Python tests cover state versioning, port/configuration validation,

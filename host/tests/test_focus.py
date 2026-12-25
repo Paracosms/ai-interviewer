@@ -68,6 +68,7 @@ async def test_explicit_handoff_without_classifier(text, phase):
     await speak(gate, text)
     assert not gate.focused and gate.state.interview_phase == phase
     gate.decisions.evaluate.assert_not_called()
+    assert gate.state.latest_decision is None
     assert gate.audio.output_buffer.read(4) == b"pcm!"
 
 
@@ -99,7 +100,31 @@ async def test_popup_and_new_speech_cancel_decisions():
         cancel()
         await asyncio.gather(task, return_exceptions=True)
         assert gate.focused and not len(gate.audio.output_buffer)
+        assert gate.state.latest_decision is None
     gate.reset()
+
+
+async def test_decisions_publish_only_known_probabilities_and_clear_on_fallback():
+    gate = controller()
+    answer = gate.decisions.evaluate.return_value["answers"]["intent"]
+    answer["probabilities"] = {
+        "question": 0.74, "self_talk": 0.26, "wait": 0, "unknown": 0.1,
+        "implement": -1, "quiet": True, "resume": float("nan"), "discussion": "0.3",
+    }
+    await speak(gate, "Could you repeat that?")
+    decision = gate.state.latest_decision
+    assert decision["choice"] == "question"
+    assert decision["source"] == "gemini"
+    assert decision["probabilities"] == {"question": 0.74, "self_talk": 0.26, "wait": 0}
+    assert "Could you" not in json.dumps(decision)
+    revision = gate.state.decision_revision
+    await speak(gate, "Could you explain?")
+    assert gate.state.decision_revision == revision + 1
+    gate.decisions.evaluate.side_effect = TimeoutError()
+    await speak(gate, "What next?")
+    assert gate.state.latest_decision["source"] == "fallback"
+    assert gate.state.latest_decision["choice"] == "wait"
+    assert gate.state.latest_decision["probabilities"] == {}
 
 
 async def test_retry_only_once_for_silent_turn():
@@ -142,6 +167,7 @@ async def test_decisions_rest_contract(monkeypatch):
     gate = controller()
     gate.decisions = DecisionsClient("test-key")
     await speak(gate, "Can you clarify?")
+    assert gate.state.latest_decision["probabilities"] == {}
     assert gate.audio.output_buffer.read(4) == b"pcm!"
     call = http.post.call_args
     assert call.args == ("https://generativelanguage.googleapis.com/v1beta/decisions",)

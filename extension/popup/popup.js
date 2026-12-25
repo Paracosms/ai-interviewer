@@ -5,6 +5,7 @@
   const TIMER_TICK_INTERVAL_MS = 250;
   const STATUS_REFRESH_INTERVAL_MS = 5000;
   const elements = {
+    decisions: $("show-decisions"),
     autoLaunch: $("auto-launch"),
     folder: $("host-folder"),
     browse: $("browse-host"),
@@ -133,6 +134,7 @@
       : phase || (starting ? "Checking server…" : "");
     if (elements.logStatus.textContent !== status) showMessage(elements.logStatus, status);
     elements.browse.disabled = busy || browsing || active;
+    elements.decisions.disabled = !ready || changingLog || Boolean(log);
     elements.autoLaunch.disabled = busy || Boolean(log);
     elements.port.disabled = Boolean(log);
     elements.savePort.disabled = busy || active;
@@ -265,6 +267,21 @@
     await refreshStatus();
   }
 
+  async function showDecisions() {
+    try {
+      const url = browser.runtime.getURL("popup/decisions.html");
+      const viewer = browser.extension.getViews().find((view) => view.location.href === url);
+      if (viewer) {
+        const { id } = await viewer.browser.windows.getCurrent();
+        await browser.windows.update(id, { focused: true });
+      } else {
+        await browser.windows.create({ url, type: "popup", width: 432, height: 610 });
+      }
+    } catch (error) {
+      showMessage(elements.launcherMessage, error.message || "Could not open Decision Classifications.");
+    }
+  }
+
   function showLocation(result) {
     elements.folder.value = elements.folder.title = result?.folder || "";
     elements.folder.scrollLeft = elements.folder.scrollWidth;
@@ -374,6 +391,7 @@
       showLocation(await browser.runtime.sendMessage({ type: "GET_LOCATION" }));
     }
   });
+  elements.decisions.addEventListener("click", showDecisions);
   elements.browse.addEventListener("click", async () => {
     browsing = true;
     render();

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Decision Classifications</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="decisions.css">
+</head>
+<body>
+  <main class="panel">
+    <header>
+      <h1>Decision Classifications</h1>
+      <span id="status" role="status">Connecting</span>
+    </header>
+    <div class="metadata">
+      <span id="model"></span>
+      <span id="updated"></span>
+    </div>
+    <ul id="intents" aria-label="Intent probabilities"></ul>
+    <p id="notice" class="message" role="status"></p>
+    <template id="intent-row">
+      <li>
+        <span class="label"></span>
+        <span class="track" aria-hidden="true"><span class="bar"></span></span>
+        <span class="probability"></span>
+        <span class="prompt"></span>
+      </li>
+    </template>
+  </main>
+  <script src="decisions.js"></script>
+</body>
+</html>
