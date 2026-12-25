@@ -1,6 +1,6 @@
 # LeetCode AI Interviewer
 
-A Windows app for voice-based mock interviews on LeetCode and NeetCode. The
+A Windows app for voice-based mock interviews and silent practice logs on LeetCode and NeetCode. The
 project follows the implementation brief in
 `C:\Users\Andrew\Downloads\Project_Overview.md`.
 
@@ -15,7 +15,28 @@ The application has two local pieces:
 The host binds only to `127.0.0.1`. The extension and host must use the same
 configurable port, defaulting to `8765`.
 
-## Requirements
+## Practice without a microphone
+
+For silent practice you only need the signed Firefox extension. The extension
+does not launch the Python host, use audio or contact Gemini in this mode.
+
+1. Open a problem on LeetCode or the Question tab on NeetCode. Wait for the
+   editor to load and click **Start Log** in the popup.
+2. Close the popup and solve the problem in that tab. Each **Run** or **Submit**
+   records a separate copy of the full editor, including comments and off-screen
+   lines. Wait for the site to display each result before the next attempt.
+3. Reopen the popup to check the attempt count. Click **Stop** after the final
+   result appears. Firefox downloads a timestamped `Practice-<problem>-<time>.txt`
+   with the problem title, link, timestamps, languages, results and code.
+
+The log uses the results the site displays. It lists individual case numbers
+when available. When a judge reports only a passed count and stops at the
+first failure, the remaining cases are marked as failed or not evaluated.
+An unavailable or pending result keeps its code snapshot. The active log
+belongs to one tab and problem. Stop before switching problems or quitting
+Firefox. Closing the popup is safe.
+
+## Voice interview requirements
 
 - Windows
 - Desktop Firefox 142 or newer
@@ -81,7 +102,7 @@ extension ID below to call the launcher. No administrator access is needed.
 waits up to 100 seconds for it to listen, checks its protocol and session state,
 then rechecks the problem and editor. Windows audio device discovery can
 take a minute on a cold start. The popup can close during startup.
-**Stop Interview** ends the session, finishes transcript processing, and
+**Stop** ends the session, finishes transcript processing, and
 shuts down the local server. With automatic launch enabled, **Start Interview**
 starts a fresh host with the latest code and settings. If you launch manually,
 run `run.ps1` again before the next interview.
@@ -134,7 +155,7 @@ Build from the repository root:
 ```
 
 The script generates readable source artifacts under
-`extension/dist/leetcode_ai_interviewer-0.1.12.zip`, runs `web-ext lint`, and
+`extension/dist/leetcode_ai_interviewer-0.1.13.zip`, runs `web-ext lint`, and
 keeps the stable Gecko ID:
 
 ```text
@@ -188,7 +209,7 @@ extension.
     and take priority until the next utterance or a new typing burst.
 13. Edit code normally on either site. Debounced full-buffer updates go to the
     localhost host.
-14. Click **Stop Interview** when finished.
+14. Click **Stop** when finished.
 
 While the Live interviewer begins its greeting and neutral opening questions,
 the background analysis parses the statement and constraints, considers a
@@ -241,6 +262,8 @@ node --test tests\extension_*.test.js
 node --check extension\background.js
 node --check extension\content.js
 node --check extension\page_bridge.js
+node --check extension\practice_capture.js
+node --check extension\practice_log.js
 node --check extension\popup\popup.js
 ```
 
@@ -252,7 +275,8 @@ transcript formatting and shutdown generation, and mocked session renewal. The
 extension tests verify
 problem extraction failure/success, complete code payloads, bridge-message
 validation, default port `8765`, port validation and storage, host-offline
-messaging, and that subsequent requests use the saved port.
+messaging, and that subsequent requests use the saved port. Practice tests
+cover snapshots, result parsing, host isolation and local report downloads.
 
 ## Manual release validation
 
@@ -271,15 +295,15 @@ suite uses fake Live sessions and cannot prove external service behavior.
 ## Known limitations
 
 1. Supported platforms are LeetCode and NeetCode in Firefox for Windows.
-2. The user must wear headphones or a headset.
+2. Voice interviews require headphones or a headset.
 3. Changes to either site's page layout or editor may require compatibility updates.
 4. Gemini model availability depends on your API project. The primary analysis model is `gemini-helium`
    with `gemini-4-hydrogen` fallback.
 5. The application stops when Live session quota is unavailable. If the single
    statement-based analysis request reaches a Gemini rate limit or project
    quota, the interview continues in neutral mode without precomputed hints.
-6. No test-result awareness exists.
-7. No post-interview report exists.
+6. Test results are recorded only in **Start Log** mode and depend on the site's English results UI.
+7. Voice interviews generate transcripts without a practice report.
 8. The dossier is model-generated from the supplied statement and constraints;
    it is useful but not externally verified and cannot be guaranteed correct.
 9. No theoretical guarantee can prevent every possible model-policy violation,

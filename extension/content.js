@@ -42,8 +42,10 @@
   let cachedProblemSlug = "";
   let cachedProblemTitle = "";
   let cachedProblemText = "";
+  let tabLog = null;
 
   function handleTypingActivity() {
+    if (tabLog) return;
     const now = Date.now();
     if (now - lastTypingSentAt >= 500) {
       lastTypingSentAt = now;
@@ -195,7 +197,7 @@
   }
 
   function sendCurrentCodeUpdate() {
-    if (codeSyncPaused) {
+    if (tabLog || codeSyncPaused) {
       return Promise.resolve({ ok: false, error: "Code synchronization paused." });
     }
     if (
@@ -320,7 +322,17 @@
     }
   }
 
+  function setTabLog(log) {
+    tabLog = log;
+    if (log) codeSyncPaused = true;
+    practiceCapture.setLog(log, () => latestEditorDetected ? { code: latestCode, language: latestLanguage } : null);
+  }
+
   browser.runtime.onMessage.addListener(async (message) => {
+    if (message?.type === "SET_TAB_LOG") {
+      setTabLog(message.log);
+      return { ok: true };
+    }
     if (message?.type === "RESUME_CODE_SYNC") {
       checkNavigation();
       codeSyncPaused = false;
@@ -334,10 +346,20 @@
     }
     checkNavigation();
     setPageState();
+    if (message.forLog) {
+      return { ok: true, pageState: {
+        pageUrl, problemTitle: cachedProblemTitle,
+        editorDetected: latestEditorDetected || practiceCapture.hasEditor(),
+      } };
+    }
     return { ok: true, pageState: latestPageState };
   });
 
   window.addEventListener("message", handleBridgeMessage, false);
+  // Restore the tab binding after a full page reload.
+  browser.runtime.sendMessage({ type: "GET_TAB_LOG" }).then(({ log }) => {
+    if (log && !tabLog) setTabLog(log);
+  }).catch(() => {});
 
   setInterval(() => {
     checkNavigation();

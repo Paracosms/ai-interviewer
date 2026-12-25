@@ -87,7 +87,7 @@
     );
   }
 
-  function chooseModel() {
+  function chooseModel(maxLength = MAX_CODE_LENGTH) {
     const monaco = window.monaco;
     if (!monaco?.editor?.getModels) {
       return null;
@@ -148,7 +148,7 @@
       })
       .filter((candidate) => (
         candidate &&
-        candidate.code.length <= MAX_CODE_LENGTH &&
+        candidate.code.length <= maxLength &&
         candidate.language &&
         candidate.language.toLowerCase() !== "plaintext"
       ));
@@ -224,7 +224,7 @@
     return match ? decodeURIComponent(match[1]) : "";
   }
 
-  function readModelSnapshot(model) {
+  function readModelSnapshot(model, maxLength = MAX_CODE_LENGTH) {
     if (!model) {
       return null;
     }
@@ -233,7 +233,7 @@
       const language = model.getLanguageId?.() || "";
       if (
         typeof code !== "string"
-        || code.length > MAX_CODE_LENGTH
+        || code.length > maxLength
         || !language
         || language.toLowerCase() === "plaintext"
       ) {
@@ -338,6 +338,19 @@
     }
     publishModelSnapshot(model);
   }
+
+  // Read synchronously during the capture phase, before the site handles Run
+  // or Submit. The usual debounced snapshot can be one keystroke behind.
+  window.addEventListener?.("ai-interviewer-read-editor", () => {
+    // Local practice reports do not have the interview host's payload limit.
+    const model = isNeetCode ? chooseNeetCodeModel() : chooseModel(Infinity)?.model;
+    const snapshot = readModelSnapshot(model, Infinity);
+    if (snapshot) {
+      window.dispatchEvent(new CustomEvent("ai-interviewer-editor", {
+        detail: JSON.stringify(snapshot),
+      }));
+    }
+  });
 
   setInterval(pollEditor, FALLBACK_POLL_MS);
   pollEditor();

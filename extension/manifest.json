@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "LeetCode AI Interviewer",
-  "version": "0.1.12",
-  "description": "Connects LeetCode and NeetCode problems and editors to a local AI interviewer host.",
+  "version": "0.1.13",
+  "description": "Practice on LeetCode and NeetCode with a voice interviewer or a local code and test log.",
   "browser_specific_settings": {
     "gecko": {
       "id": "leetcode-ai-interviewer@local.invalid",
@@ -15,6 +15,7 @@
     }
   },
   "permissions": [
+    "downloads",
     "storage",
     "nativeMessaging"
   ],
@@ -25,6 +26,7 @@
   ],
   "background": {
     "scripts": [
+      "practice_log.js",
       "background.js"
     ]
   },
@@ -46,6 +48,7 @@
         "https://neetcode.io/*"
       ],
       "js": [
+        "practice_capture.js",
         "content.js"
       ],
       "run_at": "document_start"

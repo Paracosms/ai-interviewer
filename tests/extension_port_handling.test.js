@@ -4,12 +4,16 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function loadBackground(fetchImpl = null) {
+function loadBackground(fetchImpl = null, session = {}) {
   const listeners = [];
   const storage = {};
   const requests = [];
   const browser = {
     storage: {
+      session: {
+        async get(key) { return { [key]: session[key] }; },
+        async set(values) { Object.assign(session, values); },
+      },
       local: {
         async get(key) {
           return { [key]: storage[key] };
@@ -43,16 +47,16 @@ function loadBackground(fetchImpl = null) {
       },
     };
   });
-  const source = fs.readFileSync(
-    path.join(__dirname, "..", "extension", "background.js"),
-    "utf8",
-  );
+  const source = ["practice_log.js", "background.js"].map((name) =>
+    fs.readFileSync(path.join(__dirname, "..", "extension", name), "utf8")).join("\n");
   vm.runInNewContext(source, {
     browser,
     fetch,
     AbortController,
+    Blob,
+    URL,
     clearTimeout,
-    setTimeout,
+    setTimeout: (...args) => setTimeout(...args).unref(),
     console,
   });
   const popup = { url: browser.runtime.getURL("popup/popup.html") };
@@ -228,4 +232,71 @@ test("only popup can launch or browse and manual mode stays offline", async () =
   assert.equal(storage.autoLaunch, false);
   assert.equal((await listener(start)).ok, false);
   assert.deepEqual(events, ["health"]);
+});
+
+function practiceFixture(session = {}) {
+  const background = loadBackground(null, session);
+  const tab = { tab: { id: 7 }, url: start.payload.pageUrl };
+  const messages = [];
+  background.browser.tabs.sendMessage = async (id, message) => {
+    assert.equal(id, 7);
+    messages.push(message);
+    if (message.type === "REQUEST_PAGE_STATE") {
+      return { pageState: { ...start.payload, problemTitle: "Two Sum", editorDetected: true } };
+    }
+    return { ok: true };
+  };
+  background.browser.runtime.sendNativeMessage = async () => messages.push("native");
+  return { ...background, tab, messages };
+}
+
+test("practice remains local across background suspension and exports ordered full snapshots", async () => {
+  const session = {};
+  const { listener, requests, messages, tab } = practiceFixture(session);
+  const begin = { type: "START_LOG", tabId: 7 };
+  assert.equal((await listener(begin, tab)).ok, false);
+  assert.equal((await listener(begin)).ok, true);
+  assert.equal((await listener(begin)).ok, false);
+  assert.equal((await listener(start)).ok, false);
+  await listener({ type: "CODE_UPDATE", payload: start.payload }, tab);
+  await listener({ type: "TYPING_ACTIVITY" }, tab);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(messages.map((m) => m.type), ["REQUEST_PAGE_STATE", "SET_TAB_LOG"]);
+  const binding = messages[1].log;
+  const run = {
+    ...binding, id: "one", type: "LOG_ATTEMPT", action: "Run",
+    language: "python", code: "# offscreen\n".repeat(150) + "return 0\n",
+  };
+  assert.equal((await listener(run, { tab: { id: 8 } })).ok, false);
+  assert.equal((await listener({ ...run, problem: "elsewhere" }, tab)).ok, false);
+  await Promise.all([
+    listener(run, tab),
+    listener({ ...run, id: "two", action: "Submission", code: "return 42" }, tab),
+    listener({ ...binding, type: "LOG_RESULT", id: "one", result: "Passed 1 of 2 · Failed 1" }, tab),
+  ]);
+  const resumed = practiceFixture(session);
+  assert.equal((await resumed.listener({ type: "GET_LOG_STATUS" })).log.count, 2);
+  assert.equal((await resumed.listener({ type: "GET_TAB_LOG" }, tab)).log.started, binding.started);
+  let report;
+  resumed.browser.downloads = { async download({ url }) { report = await (await fetch(url)).text(); } };
+  assert.equal((await resumed.listener({ type: "STOP_LOG" }, tab)).ok, false);
+  const response = await resumed.listener({ type: "STOP_LOG" });
+  assert.match(response.filename, /^Practice-two-sum-.*\.txt$/);
+  assert.match(report, /^Two Sum\n/);
+  assert.match(report, /1\. Run.*Passed 1 of 2 · Failed 1/s);
+  assert.ok(report.includes(run.code));
+  assert.match(report, /2\. Submission.*pending.*return 42/s);
+  assert.equal(session.practiceLog, null);
+  assert.equal((await resumed.listener(run, tab)).ok, false);
+  assert.deepEqual(resumed.requests, []);
+});
+
+test("failed log download preserves the session for another Stop", async () => {
+  const { listener, browser } = practiceFixture();
+  await listener({ type: "START_LOG", tabId: 7 });
+  browser.downloads = { async download() { throw new Error("download blocked"); } };
+  assert.equal((await listener({ type: "STOP_LOG" })).ok, false);
+  assert.equal((await listener({ type: "GET_LOG_STATUS" })).log.title, "Two Sum");
+  browser.downloads.download = async () => 1;
+  assert.equal((await listener({ type: "STOP_LOG" })).ok, true);
 });

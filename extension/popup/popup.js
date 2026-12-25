@@ -28,6 +28,8 @@
     hintStatus: $("hint-status"),
     lastError: $("last-error"),
     start: $("start-interview"),
+    startLog: $("start-log"),
+    logStatus: $("log-status"),
     stop: $("stop-interview"),
     toggleFocus: $("toggle-focus"),
     refresh: $("refresh-status"),
@@ -37,6 +39,9 @@
   let activeTabId = null;
   let phase = "";
   let starting = false;
+  let log = null;
+  let changingLog = false;
+  let ready = false;
   let browsing = false;
   let lastStartError = "";
   let hostHealth = { ok: false };
@@ -93,7 +98,7 @@
 
   function render() {
     const port = elements.port.value || "configured port";
-    elements.hostStatus.textContent = hostHealth.ok
+    elements.hostStatus.textContent = log ? "Offline practice" : hostHealth.ok
       ? `Connected on ${hostHealth.port ?? port}`
       : (hostHealth.error || `Not running on ${port}`);
     elements.problemStatus.textContent = problemDetected()
@@ -104,29 +109,35 @@
     elements.codeLength.textContent = typeof pageState?.code === "string"
       ? `${pageState.code.length} chars`
       : "—";
-    elements.interviewStatus.textContent = hostStatus.status || "Unknown";
+    elements.interviewStatus.textContent = log ? "Stopped" : hostStatus.status || "Unknown";
     const interactionMode = hostStatus.interactionMode || "conversation";
-    elements.interactionMode.textContent = interactionMode === "focus" ? "Focus" : "Conversation";
-    elements.elapsed.textContent = hostStatus.running
+    elements.interactionMode.textContent = log ? "Practice log" : interactionMode === "focus" ? "Focus" : "Conversation";
+    elements.elapsed.textContent = log ? formatElapsed((Date.now() - log.started) / 1000) : hostStatus.running
       ? formatElapsed(displayedElapsedSeconds())
       : "—";
-    elements.hintStatus.textContent = hostStatus.problemAnalysisStatus === "pending"
+    elements.hintStatus.textContent = log ? "—" : hostStatus.problemAnalysisStatus === "pending"
       ? "Preparing interviewer hints"
       : (hostStatus.problemAnalysisStatus === "error"
         ? "Interviewer hints unavailable"
         : (hostStatus.hintsEligible ? "Eligible" : "Locked"));
-    elements.lastError.textContent = hostStatus.lastError || hostStatus.problemAnalysisError || "—";
+    elements.lastError.textContent = log ? "—" : hostStatus.lastError || hostStatus.problemAnalysisError || "—";
     elements.volumeValue.textContent = `${elements.volume.value}%`;
-    const busy = starting || Boolean(phase);
-    const active = hostStatus.running || (hostStatus.ok && !["stopped", "error"].includes(hostStatus.status));
+    const busy = !ready || changingLog || starting || Boolean(phase);
+    const active = Boolean(log) || hostStatus.running || (hostStatus.ok && !["stopped", "error"].includes(hostStatus.status));
+    elements.volume.disabled = Boolean(log);
     elements.voice.disabled = busy || active;
     elements.start.disabled = busy || active || browsing;
-    elements.start.textContent = phase || (starting ? "Checking server…" : "Start Interview");
+    elements.startLog.disabled = elements.start.disabled;
+    const status = log
+      ? log.error || `Logging ${log.title} · ${log.count} attempt${log.count === 1 ? "" : "s"}${log.pending ? " · Waiting for result" : ""}`
+      : phase || (starting ? "Checking server…" : "");
+    if (elements.logStatus.textContent !== status) showMessage(elements.logStatus, status);
     elements.browse.disabled = busy || browsing || active;
-    elements.autoLaunch.disabled = busy;
+    elements.autoLaunch.disabled = busy || Boolean(log);
+    elements.port.disabled = Boolean(log);
     elements.savePort.disabled = busy || active;
-    elements.stop.disabled = !hostStatus.running && hostStatus.status !== "starting" && hostStatus.status !== "reconnecting";
-    elements.toggleFocus.disabled = !hostStatus.running || hostStatus.status !== "running";
+    elements.stop.disabled = changingLog || (!log && !hostStatus.running && hostStatus.status !== "starting" && hostStatus.status !== "reconnecting");
+    elements.toggleFocus.disabled = Boolean(log) || !hostStatus.running || hostStatus.status !== "running";
     elements.toggleFocus.textContent = interactionMode === "focus" ? "Resume Conversation" : "Enter Focus";
   }
 
@@ -171,6 +182,12 @@
     statusRefreshPromise = (async () => {
       if (clearActionMessage) {
         showMessage(elements.actionMessage, "");
+      }
+      log = (await browser.runtime.sendMessage({ type: "GET_LOG_STATUS" })).log;
+      if (log) {
+        await refreshPageState();
+        render();
+        return;
       }
       const results = await Promise.all([
         browser.runtime.sendMessage({ type: "GET_HOST_PORT" }),
@@ -261,7 +278,7 @@
     browsing = Boolean(state.browsing);
     elements.autoLaunch.checked = state.autoLaunch;
     if (state.location) showLocation(state.location);
-    if (state.startError && state.startError !== lastStartError) {
+    if (!log && state.startError && state.startError !== lastStartError) {
       showMessage(elements.actionMessage, state.startError);
     }
     lastStartError = state.startError;
@@ -312,13 +329,31 @@
     }
   }
 
+  async function changeLog(type) {
+    changingLog = true;
+    render();
+    showMessage(elements.actionMessage);
+    try {
+      const response = await browser.runtime.sendMessage({ type, tabId: activeTabId });
+      if (!response?.ok) throw new Error(response?.error || "Could not update the practice log.");
+      log = response.log;
+      if (response.filename) showMessage(elements.actionMessage, `Downloading ${response.filename}`);
+    } catch (error) {
+      showMessage(elements.actionMessage, error.message);
+    } finally {
+      changingLog = false;
+      render();
+    }
+  }
+
   async function stopInterview() {
+    if (log) return changeLog("STOP_LOG");
     elements.stop.disabled = true;
     const response = await browser.runtime.sendMessage({ type: "STOP_INTERVIEW" });
     if (!response?.ok) {
       showMessage(elements.actionMessage, response?.error || "The interview could not be stopped cleanly.");
     }
-    await refreshStatus();
+    await refreshStatus({ clearActionMessage: false });
   }
 
   async function toggleFocus() {
@@ -335,7 +370,7 @@
   }
 
   elements.folder.closest("details").addEventListener("toggle", async (event) => {
-    if (event.target.open && !elements.folder.value && !elements.launcherMessage.textContent) {
+    if (!log && event.target.open && !elements.folder.value && !elements.launcherMessage.textContent) {
       showLocation(await browser.runtime.sendMessage({ type: "GET_LOCATION" }));
     }
   });
@@ -357,16 +392,18 @@
   elements.voice.addEventListener("change", () => saveVoice());
   elements.refresh.addEventListener("click", () => refreshStatus());
   elements.start.addEventListener("click", () => startInterview());
+  elements.startLog.addEventListener("click", () => changeLog("START_LOG"));
   elements.stop.addEventListener("click", () => stopInterview());
   elements.toggleFocus.addEventListener("click", () => toggleFocus());
 
   setInterval(() => {
     if (starting || phase || browsing) refreshLauncher().catch(() => {});
-    if (hostStatus.running) {
+    if (hostStatus.running || log) {
       render();
     }
   }, TIMER_TICK_INTERVAL_MS);
   setInterval(() => {
+    if (changingLog) return;
     refreshStatus({ clearActionMessage: false }).catch(() => {
       // Keep the current display until the next refresh if the host is temporarily unavailable.
     });
@@ -376,6 +413,8 @@
     const activeTab = await findActiveTab();
     activeTabId = activeTab?.id ?? null;
     await Promise.all([refreshLauncher(), refreshStatus()]);
+    ready = true;
+    render();
   })().catch((error) => {
     showMessage(elements.actionMessage, error?.message || "Could not load extension status.");
     render();

@@ -208,13 +208,25 @@
 
   async function handleMessage(message, sender = {}) {
     const type = message?.type;
-    if (["START_INTERVIEW", "BROWSE_HOST", "GET_LOCATION", "SAVE_AUTO_LAUNCH", "SAVE_HOST_PORT", "GET_LAUNCH_STATE"].includes(type)
+    if (["START_LOG", "STOP_LOG", "GET_LOG_STATUS", "START_INTERVIEW", "BROWSE_HOST", "GET_LOCATION", "SAVE_AUTO_LAUNCH", "SAVE_HOST_PORT", "GET_LAUNCH_STATE"].includes(type)
         && sender.url !== browser.runtime.getURL("popup/popup.html")) {
       return { ok: false, error: "Open the extension popup to use this control." };
     }
+    if (type === "GET_LOG_STATUS") return { log: await practiceLog.status() };
+    if (type === "GET_TAB_LOG") return { log: await practiceLog.tabLog(sender.tab?.id) };
+    if (type === "START_LOG") {
+      if (phase || browsing) return { ok: false, error: "Wait for the launcher to finish." };
+      startError = "";
+      return practiceLog.start(message.tabId);
+    }
+    if (type === "STOP_LOG") return practiceLog.stop();
+    if (type === "LOG_ATTEMPT" || type === "LOG_RESULT") return practiceLog.record(message, sender);
     if (type === "GET_LAUNCH_STATE") {
       const { autoLaunch } = await browser.storage.local.get("autoLaunch");
       return { phase, startError, browsing, location, autoLaunch: autoLaunch !== false };
+    }
+    if (await practiceLog.active()) {
+      return { ok: false, error: "Stop the practice log before using the interviewer." };
     }
     if (type === "GET_LOCATION") {
       if (!browsing) location = await native("location");

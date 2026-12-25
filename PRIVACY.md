@@ -5,6 +5,12 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
 
 - The Firefox extension reads the current problem and editor code on
   `leetcode.com/problems/*` and `neetcode.io/problems/*` practice pages.
+- **Start Log** keeps the problem name and link, timestamps, complete code
+  snapshots and displayed test outcomes in Firefox extension session storage.
+  It uses no microphone, local interviewer server or Gemini model. **Stop**
+  uses the downloads permission to save a plain-text report locally and
+  clears the session copy when Firefox accepts the download. The report
+  contains the code as written, including any comments or secrets in it.
 - At each interview start, the local host sends the complete supplied problem
   statement and constraints to Gemini Helium (with Gemini 4 Hydrogen fallback) in one background request. The
   request uses structured output and medium thinking, and does not enable

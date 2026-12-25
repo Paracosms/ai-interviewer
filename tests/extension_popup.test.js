@@ -17,7 +17,7 @@ function makeElement() {
   };
 }
 
-async function loadPopup(offline = false) {
+async function loadPopup(offline = false, log = null) {
   const elementIds = [
     "host-folder", "auto-launch", "browse-host", "launcher-message",
     "host-port",
@@ -39,6 +39,8 @@ async function loadPopup(offline = false) {
     "hint-status",
     "last-error",
     "start-interview",
+    "start-log",
+    "log-status",
     "stop-interview",
     "toggle-focus",
     "refresh-status",
@@ -72,6 +74,15 @@ async function loadPopup(offline = false) {
     runtime: {
       async sendMessage(message) {
         runtimeMessages.push(message);
+        if (message.type === "GET_LOG_STATUS") return { log };
+        if (message.type === "START_LOG") {
+          log = { title: "Two Sum", count: 0, started: now };
+          return { ok: true, log };
+        }
+        if (message.type === "STOP_LOG") {
+          log = null;
+          return { ok: true, log, filename: "Practice-two-sum.txt" };
+        }
         if (message.type === "GET_LAUNCH_STATE") return { autoLaunch: true };
         if (message.type === "START_INTERVIEW") return { ok: false, error: "Run setup.ps1" };
         if (offline && ["HOST_HEALTH", "GET_HOST_STATUS"].includes(message.type)) return { ok: false };
@@ -149,6 +160,30 @@ test("offline start remains enabled and keeps launcher errors after refresh", as
   assert.equal(elements["start-interview"].disabled, false);
 });
 
+test("offline practice uses Start Log and the shared Stop without any interview calls", async () => {
+  const { elements, runtimeMessages } = await loadPopup(true);
+  runtimeMessages.length = 0;
+  assert.equal(elements["start-log"].disabled, false);
+  await elements["start-log"].listeners.click();
+  assert.equal(elements["start-interview"].disabled, true);
+  assert.equal(elements["start-log"].disabled, true);
+  assert.equal(elements["stop-interview"].disabled, false);
+  assert.match(elements["log-status"].textContent, /Logging Two Sum/);
+  await elements["stop-interview"].listeners.click();
+  assert.deepEqual(runtimeMessages.map((m) => m.type), ["START_LOG", "STOP_LOG"]);
+  assert.equal(runtimeMessages[0].tabId, 42);
+  assert.match(elements["action-message"].textContent, /Practice-two-sum.txt/);
+  assert.equal(elements["start-interview"].disabled, false);
+});
+
+test("a reopened practice popup shows progress without polling the host", async () => {
+  const { elements, runtimeMessages } = await loadPopup(true, { title: "Two Sum", count: 2, started: 0, pending: true });
+  assert.match(elements["log-status"].textContent, /2 attempts.*Waiting for result/);
+  assert.equal(elements["stop-interview"].disabled, false);
+  assert.ok(runtimeMessages.every(({ type }) => ["GET_LOG_STATUS", "GET_LAUNCH_STATE"].includes(type)));
+  assert.equal((await loadPopup()).elements["start-log"].disabled, true);
+});
+
 test("popup timer advances while the popup remains open", async () => {
   const popup = await loadPopup();
 
@@ -205,7 +240,7 @@ test("popup keeps diagnostics behind a closed Advanced disclosure", () => {
   for (const id of ["host-port", "host-status", "last-error", "refresh-status"]) {
     assert.ok(advancedMarkup.includes(`id="${id}"`), `${id} should be in Advanced`);
   }
-  for (const id of ["volume", "voice", "start-interview", "stop-interview", "toggle-focus"]) {
+  for (const id of ["volume", "voice", "start-interview", "start-log", "stop-interview", "toggle-focus"]) {
     assert.ok(
       popupHtml.indexOf(`id="${id}"`) < advancedStart,
       `${id} should remain visible outside Advanced`,
