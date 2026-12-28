@@ -26,6 +26,24 @@ def installation(tmp_path, monkeypatch):
     return folder
 
 
+def test_practice_log_uses_configured_folder_without_audio_or_server(installation):
+    launcher.CONFIG.write_text(json.dumps(str(installation)))
+    message = dict(action="save_practice", filename="Practice-group-anagrams-123.txt",
+                   folder="ignored", report="Group Anagrams · case 1\n" + "code\n" * 5000)
+    with patch.object(launcher, "validate") as validate, patch.object(launcher, "launch") as launch:
+        assert launcher.handle(message)["ok"]
+        validate.assert_not_called()
+        launch.assert_not_called()
+    path = installation / "logs/no-mic" / message["filename"]
+    assert path.read_bytes() == message["report"].encode()
+    with pytest.raises(ValueError):
+        launcher.handle(dict(message, report="replacement"))
+    assert path.read_bytes() == message["report"].encode()
+    for name in ("../escape.txt", "Practice-../escape.txt", "Practice-x.py", "Practice-x.txt:stream"):
+        with pytest.raises(ValueError):
+            launcher.handle(dict(message, filename=name))
+
+
 def test_browse_persists_only_valid_picker_choices(installation, monkeypatch):
     monkeypatch.setattr(launcher, "browse", lambda _: str(installation))
     launcher.handle({"action": "browse"})

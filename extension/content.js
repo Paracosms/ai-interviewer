@@ -325,7 +325,10 @@
   function setTabLog(log) {
     tabLog = log;
     if (log) codeSyncPaused = true;
-    practiceCapture.setLog(log, () => latestEditorDetected ? { code: latestCode, language: latestLanguage } : null);
+    practiceCapture.setLog(log, () => {
+      checkNavigation();
+      return latestEditorDetected ? { code: latestCode, language: latestLanguage } : null;
+    });
   }
 
   browser.runtime.onMessage.addListener(async (message) => {
@@ -348,7 +351,8 @@
     setPageState();
     if (message.forLog) {
       return { ok: true, pageState: {
-        pageUrl, problemTitle: cachedProblemTitle,
+        // The URL can change before the site replaces the previous heading.
+        pageUrl, problemTitle: extractTitle() || cachedProblemTitle,
         editorDetected: latestEditorDetected || practiceCapture.hasEditor(),
       } };
     }
@@ -356,6 +360,7 @@
   });
 
   window.addEventListener("message", handleBridgeMessage, false);
+  setTabLog(null);
   // Restore the tab binding after a full page reload.
   browser.runtime.sendMessage({ type: "GET_TAB_LOG" }).then(({ log }) => {
     if (log && !tabLog) setTabLog(log);

@@ -56,7 +56,7 @@
 
     <div class="actions" aria-label="Interview controls">
       <button id="start-interview" class="primary" type="button">Start Interview</button>
-      <button id="start-log" type="button" title="Log runs and submissions locally without a microphone or Gemini" disabled>Start Log</button>
+      <button id="start-log" type="button" title="Log locally without a microphone or Gemini. An accepted submission saves and stops the log." disabled>Start Log</button>
       <button id="stop-interview" class="danger" type="button" disabled>Stop</button>
       <button id="toggle-focus" type="button">Enter Focus</button>
     </div>
@@ -71,7 +71,10 @@
             <h2 id="launcher-heading">Local server</h2>
             <button id="show-decisions" type="button" disabled>Decision Classifications</button>
           </div>
-          <label><input id="auto-launch" type="checkbox" checked> Automatically launch on Start Interview</label>
+          <div class="checkbox-row">
+            <label><input id="auto-launch" type="checkbox" checked> Launch on Start</label>
+            <label><input id="auto-log" type="checkbox"> Auto log</label>
+          </div>
           <div class="folder-row">
             <input id="host-folder" aria-label="Server folder" readonly placeholder="Checking folder…">
             <button id="browse-host" type="button">Browse…</button>

@@ -675,15 +675,17 @@ def test_planned_go_away_rotations_do_not_exhaust_retry_budget(tmp_path: Path) -
     assert all(call[1].session_resumption.handle for call in client.calls[1:])
 
 
-def test_audio_playback_stats_logged_at_session_shutdown(tmp_path: Path) -> None:
+def test_audio_playback_stats_logged_at_session_shutdown(tmp_path: Path, monkeypatch) -> None:
     import json
 
     config = make_config(tmp_path)
     audio = AudioIO()
+    # Keep the real playback buffer and logging, without opening OS devices.
+    monkeypatch.setattr(audio, "start", lambda: None)
     audio.write_model_audio(b"A" * 48_000)
     audio.output_buffer.read(960)
 
-    logger = SessionJsonLogger(tmp_path / "logs")
+    logger = SessionJsonLogger(config.logs_dir)
     session = GeminiLiveSession(
         config=config,
         audio=audio,
@@ -698,6 +700,7 @@ def test_audio_playback_stats_logged_at_session_shutdown(tmp_path: Path) -> None
 
     asyncio.run(session.run())
 
+    assert logger.path.parent == tmp_path / "logs/interview"
     lines = logger.path.read_text(encoding="utf-8").splitlines()
     stats_events = [
         json.loads(line)

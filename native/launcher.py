@@ -1,6 +1,7 @@
 """One Firefox native message per invocation. Only the local picker can change the path."""
 import json
 from pathlib import Path
+import re
 import socket
 import struct
 import subprocess
@@ -12,6 +13,7 @@ PYTHON = Path(".venv/Scripts/python.exe")
 # Importing sounddevice enumerates Windows audio devices before HTTP can bind.
 # On a cold start this can take a minute. Return as soon as the socket opens.
 STARTUP_TIMEOUT_SECONDS = 100
+MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 
 
 def validate(folder):
@@ -78,9 +80,43 @@ def launch(folder, port):
     )
 
 
+def save_practice(folder, message):
+    """Write only a new text log inside the locally configured host folder."""
+    name = message.get("filename")
+    report = message.get("report")
+    if not isinstance(name, str) or not re.fullmatch(r"Practice-[A-Za-z0-9_-]{1,120}\.txt", name):
+        raise ValueError("Invalid practice log filename.")
+    if not isinstance(report, str) or not report:
+        raise ValueError("Missing practice log contents.")
+    if not (folder / "interviewer/__main__.py").is_file():
+        raise ValueError("The configured host folder is missing. Check the launcher installation.")
+    directory = folder / "logs" / "no-mic"
+    if directory.resolve() != folder.resolve() / "logs" / "no-mic":
+        raise ValueError("The practice log folder must be inside the configured host folder.")
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    try:
+        output = path.open("x", encoding="utf-8", newline="\n")
+    except FileExistsError:
+        raise ValueError("A practice log already exists at this path.") from None
+    try:
+        with output:
+            output.write(report)
+    except Exception:
+        # Discard only the partial file this operation just created.
+        path.unlink(missing_ok=True)
+        raise
+    return {"ok": True, "filename": name}
+
+
 def handle(message):
     folder = Path(json.loads(CONFIG.read_text(encoding="utf-8")))
     action = message.get("action")
+    if action == "save_practice":
+        try:
+            return save_practice(folder, message)
+        except OSError as exc:
+            raise ValueError(f"Could not save to host/logs/no-mic ({exc.strerror}).") from exc
     if action == "browse":
         selection = browse(folder)
         if selection:
@@ -101,9 +137,12 @@ def main():
     stream = sys.stdin.buffer
     try:
         size, = struct.unpack("<I", stream.read(4))
-        if not 0 < size <= 4096:
+        if not 0 < size <= MAX_MESSAGE_BYTES:
             raise ValueError("Invalid launcher request size.")
-        message = json.loads(stream.read(size))
+        raw = stream.read(size)
+        if len(raw) != size:
+            raise ValueError("Incomplete launcher request.")
+        message = json.loads(raw)
         result = handle(message)
     except ValueError as exc:
         result = {"ok": False, "error": str(exc)}

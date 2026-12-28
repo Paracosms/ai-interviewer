@@ -5,12 +5,19 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
 
 - The Firefox extension reads the current problem and editor code on
   `leetcode.com/problems/*` and `neetcode.io/problems/*` practice pages.
-- **Start Log** keeps the problem name and link, timestamps, complete code
-  snapshots and displayed test outcomes in Firefox extension session storage.
-  It uses no microphone, local interviewer server or Gemini model. **Stop**
-  uses the downloads permission to save a plain-text report locally and
-  clears the session copy when Firefox accepts the download. The report
-  contains the code as written, including any comments or secrets in it.
+- Practice logging keeps the problem name and link, timestamps, complete code
+  snapshots and test outcomes in Firefox extension session storage. It runs
+  without a microphone or Gemini model. **Auto log** checks the local server
+  for an active interview before starting. For each logged
+  LeetCode attempt the extension reads the site's existing execution request
+  and corresponding judge response for test inputs, comparisons, outputs and
+  errors. It makes no additional site requests. Both sites' visible results
+  may also appear in the log. An accepted submission or **Stop** sends the
+  plain-text report to the local Firefox helper, which writes it under
+  `host/logs/no-mic/`. **Auto log** also saves the previous automatic report
+  when you run or submit in another problem or tab. The session
+  copy is cleared after the helper confirms the save. Reports contain code
+  and test data as written, including any comments or secrets in them.
 - At each interview start, the local host sends the complete supplied problem
   statement and constraints to Gemini Helium (with Gemini 4 Hydrogen fallback) in one background request. The
   request uses structured output and medium thinking, and does not enable
@@ -31,7 +38,7 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
 - The Gemini API key remains in the local `host/.env` file and is never sent to
   or stored by the extension.
 - No raw microphone audio is written to disk.
-- Local token-usage JSONL logs are written under `host/logs/`, and a readable
+- Local token-usage JSONL logs are written under `host/logs/interview/`, and a readable
   speaker-labelled transcript is written under `host/transcripts/` when an
   interview ends. The private solution dossier and any source list are not
   written to either artifact; no source list is created by analysis.
@@ -41,7 +48,8 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
 - Interview data travels to the local host over loopback HTTP at `127.0.0.1`.
   Firefox Native Messaging handles folder selection and server startup locally.
   The launcher stores the host folder in `%LOCALAPPDATA%\AIInterviewer\host.json`.
-  The automatic launch preference is stored in Firefox extension storage.
+  The **Launch on Start** and **Auto log** preferences are stored in Firefox
+  extension storage.
 - The extension is intended for unlisted, self-distributed Mozilla signing and
   is not a public AMO listing.
 

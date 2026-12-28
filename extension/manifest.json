@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LeetCode AI Interviewer",
-  "version": "0.1.14",
+  "version": "0.1.18",
   "description": "Practice on LeetCode and NeetCode with a voice interviewer or a local code and test log.",
   "browser_specific_settings": {
     "gecko": {
@@ -15,7 +15,6 @@
     }
   },
   "permissions": [
-    "downloads",
     "storage",
     "nativeMessaging"
   ],
@@ -59,6 +58,7 @@
         "https://neetcode.io/*"
       ],
       "js": [
+        "leetcode_results.js",
         "page_bridge.js"
       ],
       "run_at": "document_start",

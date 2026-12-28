@@ -1,5 +1,5 @@
 // Runs in the isolated content-script world. Only observe results after
-// a practice action in the tab and problem where logging was started.
+// a practice action in the bound problem or while trying to start Auto log.
 const practiceCapture = (() => {
   "use strict";
 
@@ -10,10 +10,20 @@ const practiceCapture = (() => {
   let getLatestSnapshot;
   let observer;
   let timeout;
+  let judgeListener;
+  let observedAttempt;
   let shortcutAt = 0;
+  let autoLog;
 
-  function onProblem() {
-    return log && window.location.href.match(/^https:\/\/[^/]+\/problems\/[^/?#]+/)?.[0] === log.problem;
+  function currentProblem() {
+    return window.location.href.match(/^https:\/\/(?:leetcode\.com|neetcode\.io)\/problems\/[^/?#]+/)?.[0];
+  }
+
+  function canCapture(event) {
+    const problem = currentProblem();
+    if (!problem) return false;
+    if (log?.problem === problem) return true;
+    return (!log || log.automatic) && autoLog && event.isTrusted;
   }
 
   function readEditor() {
@@ -36,31 +46,27 @@ const practiceCapture = (() => {
       const icons = panel.querySelectorAll(".test-case-icon-pass, .test-case-icon-fail");
       icons.forEach((icon, i) => cases.set(i + 1, icon.classList.contains("test-case-icon-pass")));
     } else {
-      const tabs = panel.querySelectorAll("button, [role=tab], [role=button], .cursor-pointer, [data-e2e-locator*='testcase']");
+      const tabs = panel.querySelectorAll("button, [role=tab], [role=button], .cursor-pointer, [data-state], [data-e2e-locator*='testcase']");
       for (const tab of tabs) {
         const match = tab.textContent.trim().match(/^Case\s*(\d+)$/i);
         if (!match) continue;
-        const marker = [tab, ...tab.querySelectorAll("[class], [aria-label]")]
-          .map((node) => [node.getAttribute("class"), node.getAttribute("aria-label")].join(" ")).join(" ");
-        const passed = /green|success|passed/i.test(marker) ? true : /\bred\b|danger|failed/i.test(marker) ? false : null;
+        const marker = [tab, ...tab.querySelectorAll("[class], [aria-label], [data-status]")]
+          .map((node) => ["class", "aria-label", "data-status"].map((attr) => node.getAttribute(attr)).join(" ")).join(" ");
+        const passed = /green|success|\bpass(ed)?\b/i.test(marker) ? true : /\bred\b|danger|\bfail(ed)?\b/i.test(marker) ? false : null;
         if (passed !== null || !cases.has(+match[1])) cases.set(+match[1], passed);
       }
     }
     return cases;
   }
 
-  function summarize(status, match, cases) {
+  function summarize({ status, passed, total, cases, details }) {
     const passedCases = [];
     const failedCases = [];
     for (const [number, passed] of cases) {
       if (passed === true || (passed === null && /^accepted$/i.test(status))) passedCases.push(number);
       if (passed === false) failedCases.push(number);
     }
-    let passed, total;
-    if (match) {
-      passed = Number(match[1] ?? match[3]);
-      total = Number(match[2] ?? match[4]);
-    } else if (cases.size && passedCases.length + failedCases.length === cases.size) {
+    if (total == null && cases.size && passedCases.length + failedCases.length === cases.size) {
       passed = passedCases.length;
       total = cases.size;
     }
@@ -83,7 +89,70 @@ const practiceCapture = (() => {
     }
     if (passedCases.length) lines.push("Passed cases  " + passedCases.join(", "));
     if (failedCases.length) lines.push("Failed cases  " + failedCases.join(", "));
+    if (details) lines.push(details);
     return lines.join("\n");
+  }
+
+  function judgeResult(data, action, displayed) {
+    const status = data.status_msg || displayed.status || "";
+    const cases = new Map(displayed.cases);
+    const details = [];
+    const add = (name, value) => {
+      if (value != null && value !== "") {
+        details.push(name + "  " + (typeof value === "string" ? value : JSON.stringify(value)));
+      }
+    };
+    const flags = data.compare_result;
+    const passed = data.total_correct ?? displayed.passed;
+    const total = data.total_testcases ?? displayed.total;
+    const outputs = Array.isArray(data.code_answer) ? data.code_answer : [];
+    const expected = Array.isArray(data.expected_code_answer) ? data.expected_code_answer : [];
+    // Some problems allow several orderings of the same correct answer.
+    if (action === "Run") {
+      const comparisons = typeof flags === "string" ? [...flags] : flags;
+      if (Array.isArray(comparisons) && comparisons.length) {
+        comparisons.forEach((flag, index) => {
+          if ([0, 1, "0", "1", true, false].includes(flag)) cases.set(index + 1, Boolean(Number(flag)));
+        });
+      } else if (total > 0 && outputs.length === total && (passed === 0 || passed === total)) {
+        // Every case produced an answer and the aggregate settles each verdict.
+        outputs.forEach((_, index) => cases.set(index + 1, passed === total));
+      }
+    }
+    const size = total || outputs.length || cases.size;
+    const inputs = typeof data.input === "string" ? data.input.trimEnd().split(/\r?\n/) : [];
+    const width = inputs.length / size;
+    const grouped = Number.isInteger(width) && width > 0;
+    for (const [number, ok] of cases) {
+      if (ok !== false) continue;
+      const index = number - 1;
+      details.push("Case " + number + " · Failed");
+      if (grouped) {
+        add("Input", inputs.slice(index * width, number * width).join("\n"));
+      }
+      add("Output", outputs[index]);
+      add("Expected", expected[index]);
+    }
+    const hasFailures = details.length > 0;
+    if (!/^accepted$/i.test(status) || hasFailures) {
+      if (!hasFailures || !grouped) {
+        add(data.last_testcase ? "Last executed input" : "Run inputs", data.last_testcase || data.input);
+      }
+      if (!hasFailures || !outputs.length) add("Output", data.code_output ?? data.code_answer);
+      if (!hasFailures || !expected.length) add("Expected", data.expected_output ?? data.expected_code_answer);
+      if (displayed.details && !data.last_testcase && !data.input) add("Displayed result", displayed.details);
+    }
+    add("Error", data.full_runtime_error || data.runtime_error || data.compile_error);
+    return { status, passed, total, cases, details: details.join("\n") || displayed.details };
+  }
+
+  function visibleFailure(panel) {
+    // Keep the currently displayed counterexample even when the judge
+    // response was unavailable. Never click through or change case tabs.
+    const text = panel.innerText || "";
+    const section = text.match(/(?:^|\n)(?:Last Executed Input|Input|Last executed test case)\s*\n[\s\S]+/i);
+    if (!section) return "";
+    return section[0].trim().split(/\n(?:Use Test Case|More Details|View Editorial|Related Topics)\b/i)[0];
   }
 
   function readResult(anchor, action) {
@@ -92,33 +161,78 @@ const practiceCapture = (() => {
     let status = "";
     let match;
     let cases = new Map();
+    let details = "";
     // LeetCode puts verdicts, counts and case tabs in sibling elements.
     // Stop at the nearest result group, before reaching the rest of the page.
     for (let depth = 0; panel && depth < 8 && panel !== document.body; depth++) {
       // textContent on the entire output can concatenate the total with
       // the numeric labels of the following case buttons.
       const text = panel.querySelector(".test-case-count")?.textContent || panel.innerText || panel.textContent;
-      if (!neet && (panel.querySelector(".monaco-editor") || text.length > 30000)) break;
+      if (!neet && (panel.querySelector(".monaco-editor, [data-track-load='description_content']") || text.length > 30000)) break;
       status ||= [panel, ...panel.querySelectorAll("span, div, h3, p, strong")]
         .find((node) => verdict.test(node.textContent.trim()))?.textContent.trim() || "";
       match ||= text.match(counts);
       if (action === "Run") cases = caseDetails(panel);
-      if (neet || (action === "Run" ? cases.size : match && status)) break;
+      if (status && !/^accepted$/i.test(status)) details = visibleFailure(panel);
+      if (neet || ((details || /^accepted$/i.test(status)) && (action === "Run" ? cases.size : match))) break;
       panel = panel.parentElement;
     }
-    return status || match || cases.size ? summarize(status, match, cases) : null;
+    if (!status && !match && !cases.size) return null;
+    const result = { status, cases, details };
+    if (match) {
+      result.passed = Number(match[1] ?? match[3]);
+      result.total = Number(match[2] ?? match[4]);
+    }
+    return result;
   }
 
   function disconnect() {
+    observedAttempt = null;
     observer?.disconnect();
     clearTimeout(timeout);
+    if (judgeListener) {
+      window.removeEventListener("ai-interviewer-judge-result", judgeListener);
+      window.dispatchEvent(new Event("ai-interviewer-judge"));
+      judgeListener = null;
+    }
   }
 
-  function observeResult(id, action) {
+  function observeResult(id, action, problem, sendResult) {
+    observedAttempt = { id, problem };
     // Only newly rendered verdicts/counts qualify. Never use the previous
     // result still on screen while the next execution is pending.
     let anchor;
     let lastResult;
+    const displayed = { cases: new Map() };
+    let judge;
+    function publish() {
+      const outcome = judge ? judgeResult(judge, action, displayed) : displayed;
+      const result = summarize(outcome);
+      if (result === lastResult) return;
+      lastResult = result;
+      // A completed judge request can still be a wrong answer. Some result
+      // panels show only the passed count, without a separate verdict.
+      const { status, passed, total } = outcome;
+      const allPassed = total > 0 && passed === total;
+      const accepted = action === "Submission" && (status ? /^accepted$/i.test(status) : allPassed)
+        && (total == null || passed == null || allPassed);
+      sendResult(result, accepted);
+      // Allow for counts and case markers that render just after the verdict.
+      clearTimeout(timeout);
+      timeout = setTimeout(disconnect, 5000);
+    }
+    if (!neet) {
+      judgeListener = (event) => {
+        if (currentProblem() !== problem) return;
+        let data;
+        try { data = JSON.parse(event.detail); } catch { return; }
+        if (data?.id !== id) return;
+        judge = data;
+        publish();
+      };
+      window.addEventListener("ai-interviewer-judge-result", judgeListener);
+      window.dispatchEvent(new CustomEvent("ai-interviewer-judge", { detail: JSON.stringify({ id, action }) }));
+    }
     function inspect(node) {
       const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
       if (!element?.isConnected || element.nodeType !== Node.ELEMENT_NODE
@@ -140,19 +254,24 @@ const practiceCapture = (() => {
       }
     }
     observer = new MutationObserver((changes) => {
-      if (!onProblem()) return disconnect();
+      if (currentProblem() !== problem) return disconnect();
       for (const change of changes) {
         if (change.type === "characterData") inspect(change.target);
         else change.addedNodes.forEach(inspect);
       }
       if (!anchor?.isConnected) return;
-      const result = readResult(anchor, action);
-      if (!result || result === lastResult) return;
-      lastResult = result;
-      browser.runtime.sendMessage({ type: "LOG_RESULT", ...log, id, result }).catch(() => {});
-      // Allow counts and case markers to render just after the verdict.
-      clearTimeout(timeout);
-      timeout = setTimeout(disconnect, 1500);
+      const next = readResult(anchor, action);
+      if (!next) return;
+      displayed.status = next.status || displayed.status;
+      displayed.details = next.details || displayed.details;
+      if (next.total != null) {
+        displayed.passed = next.passed;
+        displayed.total = next.total;
+      }
+      for (const [number, passed] of next.cases) {
+        if (passed !== null || !displayed.cases.has(number)) displayed.cases.set(number, passed);
+      }
+      publish();
     });
     observer.observe(document.body, { childList: true, characterData: true, subtree: true });
     timeout = setTimeout(disconnect, 120000);
@@ -160,18 +279,31 @@ const practiceCapture = (() => {
 
   function record(action) {
     disconnect();
+    const problem = currentProblem();
+    const binding = log?.problem === problem ? log : null;
     const snapshot = readEditor() || getLatestSnapshot?.();
     const id = crypto.randomUUID();
-    browser.runtime.sendMessage({
-      type: "LOG_ATTEMPT", ...log, id, action,
+    const saved = browser.runtime.sendMessage({
+      type: "LOG_ATTEMPT", ...binding, problem, id, action,
       code: snapshot?.code ?? "[Editor unavailable at execution time]",
       language: snapshot?.language ?? "unknown",
-    }).catch(() => {});
-    observeResult(id, action);
+    }).catch(() => null);
+    // Arm the result observer before the site handles the action. Auto log
+    // may still be checking the host when the judge finishes.
+    observeResult(id, action, problem, (result, accepted) => {
+      const send = (target) => {
+        if (target) browser.runtime.sendMessage({ type: "LOG_RESULT", ...target, id, result, accepted }).catch(() => {});
+      };
+      if (binding) send(binding);
+      else saved.then((response) => send(response?.binding));
+    });
+    if (!binding) saved.then((response) => {
+      if (!response?.binding && observedAttempt?.id === id) disconnect();
+    });
   }
 
   function click(event) {
-    if (!onProblem()) return;
+    if (!canCapture(event)) return;
     const button = event.target.closest("button, [role=button], [data-e2e-locator='console-run-button'], [data-e2e-locator='console-submit-button']");
     if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") return;
     // Sites may implement a keyboard shortcut by dispatching a click.
@@ -183,7 +315,7 @@ const practiceCapture = (() => {
   }
 
   function keydown(event) {
-    if (!onProblem() || event.repeat || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
+    if (!canCapture(event) || event.repeat || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
     if (event.key !== "'" && event.key !== "Enter") return;
     if (event.target.closest("input, textarea, [contenteditable=true]") && !event.target.closest(".monaco-editor")) return;
     shortcutAt = Date.now();
@@ -191,17 +323,22 @@ const practiceCapture = (() => {
   }
 
   function setLog(next, fallbackSnapshot) {
-    disconnect();
+    // A problem switch clears the old binding before installing the new one.
+    // Neither message should interrupt the new problem's first execution.
+    const observing = observedAttempt?.problem;
+    if (observing && (next ? next.problem !== observing : log?.problem === observing)) disconnect();
     log = next;
     getLatestSnapshot = fallbackSnapshot;
-    if (log) {
-      window.addEventListener("click", click, true);
-      window.addEventListener("keydown", keydown, true);
-    } else {
-      window.removeEventListener("click", click, true);
-      window.removeEventListener("keydown", keydown, true);
-    }
   }
+
+  window.addEventListener("click", click, true);
+  window.addEventListener("keydown", keydown, true);
+  browser.storage.local.onChanged.addListener((changes) => {
+    if (changes.autoLog) autoLog = changes.autoLog.newValue === true;
+  });
+  browser.storage.local.get("autoLog").then((stored) => {
+    autoLog ??= stored.autoLog === true;
+  }).catch(() => {});
 
   return { setLog, hasEditor: () => Boolean(readEditor()) };
 })();

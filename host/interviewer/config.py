@@ -191,6 +191,6 @@ def load_config(
         audio_output_device=_optional_text(values, "AUDIO_OUTPUT_DEVICE"),
         log_level=log_level,
         env_file=resolved_env_file,
-        logs_dir=base_dir / "logs",
+        logs_dir=base_dir / "logs" / "interview",
         transcripts_dir=base_dir / "transcripts",
     )

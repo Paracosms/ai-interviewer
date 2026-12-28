@@ -17,23 +17,39 @@ configurable port, defaulting to `8765`.
 
 ## Practice without a microphone
 
-For silent practice you only need the signed Firefox extension. The extension
-does not launch the Python host, use audio or contact Gemini in this mode.
+Use the signed Firefox extension and the local Firefox helper. To install or
+update just the helper, run `python -I native/install.py` from this checkout
+on Windows. The helper writes the report when you stop. Silent practice
+does not start the interview server, open the microphone or contact Gemini.
 
 1. Open a problem on LeetCode or the Question tab on NeetCode. Wait for the
    editor to load and click **Start Log** in the popup.
 2. Close the popup and solve the problem in that tab. Each **Run** or **Submit**
    records a separate copy of the full editor, including comments and off-screen
    lines. Wait for the site to display each result before the next attempt.
-3. Reopen the popup to check the attempt count. Click **Stop** after the final
-   result appears. Firefox downloads a timestamped `Practice-<problem>-<time>.txt`
-   with the problem title, link, timestamps, languages, results and code.
+3. An accepted **Submit** automatically saves the report and stops logging,
+   even with the popup closed. Passing a **Run** or failing a submission keeps
+   the log open. Click **Stop** to save early.
 
-The log uses the results the site displays. It lists individual case numbers
-when available. When a judge reports only a passed count and stops at the
+Enable **Auto log** under **Advanced → Local server** to start a practice log
+with the first **Run** or **Submit** whenever an interview is inactive. The
+first attempt includes its code and result. If you run or submit in another
+problem or tab, Auto log saves the unfinished report first and starts a
+separate report with that attempt. If saving fails, the previous log stays
+open. Click **Stop** to retry, then run or submit again on the new problem.
+
+The helper writes `Practice-<problem>-<time>.txt` under `host/logs/no-mic/`
+in the configured host folder. If saving fails, the log stays active so you
+can fix the problem and click **Stop** to retry.
+
+On LeetCode, the extension reads the site's existing Run or Submit result and
+records failed case numbers, inputs, actual and expected outputs, and error
+messages when supplied. The visible results panel is a fallback on LeetCode
+and the source on NeetCode. When a judge reports only a passed count and stops at the
 first failure, the remaining cases are marked as failed or not evaluated.
 An unavailable or pending result keeps its code snapshot. The active log
-belongs to one tab and problem. Stop before switching problems or quitting
+belongs to one tab and problem. If you used **Start Log** manually, click
+**Stop** before switching problems. Save any active log before quitting
 Firefox. Closing the popup is safe.
 
 ## Voice interview requirements
@@ -107,7 +123,7 @@ shuts down the local server. With automatic launch enabled, **Start Interview**
 starts a fresh host with the latest code and settings. If you launch manually,
 run `run.ps1` again before the next interview.
 
-Under **Advanced → Local server**, disable automatic launch to use manual
+Under **Advanced → Local server**, turn off **Launch on Start** to use manual
 startup. **Browse** opens the Windows folder picker (requires Python with
 Tk support). Choose only a trusted, configured `host` folder because the
 launcher executes its virtual environment and interviewer module. Firefox
@@ -155,7 +171,7 @@ Build from the repository root:
 ```
 
 The script generates readable source artifacts under
-`extension/dist/leetcode_ai_interviewer-0.1.14.zip`, runs `web-ext lint`, and
+`extension/dist/leetcode_ai_interviewer-0.1.18.zip`, runs `web-ext lint`, and
 keeps the stable Gecko ID:
 
 ```text
@@ -251,7 +267,7 @@ microphone audio, private interviewer dossier, and conversation context to
 Gemini. The Live session uses local voice activity detection, input/output transcription, native
 audio, conservative response holding, focus-mode output suppression,
 context-window compression, and session resumption. One
-JSONL log with machine-local timestamps is written under `host/logs/` per
+JSONL log with machine-local timestamps is written under `host/logs/interview/` per
 interview; the private solution dossier, API keys, resumption handles, and raw
 audio are not logged. When the interview ends, the latest JSONL log is converted
 to a readable speaker-labelled transcript under `host/transcripts/`. The
@@ -265,12 +281,13 @@ example, `08-24-2026---08-12.txt`).
 From the repository root:
 
 ```powershell
-python -m pytest -q
+python -m pytest -q host/tests tests
 node --test tests\extension_*.test.js
 node --check extension\background.js
 node --check extension\content.js
 node --check extension\page_bridge.js
 node --check extension\practice_capture.js
+node --check extension\leetcode_results.js
 node --check extension\practice_log.js
 node --check extension\popup\popup.js
 node --check extension\popup\decisions.js
@@ -285,7 +302,7 @@ extension tests verify
 problem extraction failure/success, complete code payloads, bridge-message
 validation, default port `8765`, port validation and storage, host-offline
 messaging, and that subsequent requests use the saved port. Practice tests
-cover snapshots, result parsing, host isolation and local report downloads.
+cover snapshots, result parsing, host isolation and saving local reports.
 
 ## Manual release validation
 
@@ -311,7 +328,7 @@ suite uses fake Live sessions and cannot prove external service behavior.
 5. The application stops when Live session quota is unavailable. If the single
    statement-based analysis request reaches a Gemini rate limit or project
    quota, the interview continues in neutral mode without precomputed hints.
-6. Test results are recorded only in **Start Log** mode and depend on the site's English results UI.
+6. Test details depend on the judge data and results UI available in **Start Log** mode.
 7. Voice interviews generate transcripts without a practice report.
 8. The dossier is model-generated from the supplied statement and constraints;
    it is useful but not externally verified and cannot be guaranteed correct.

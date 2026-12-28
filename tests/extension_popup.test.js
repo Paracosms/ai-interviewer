@@ -17,10 +17,10 @@ function makeElement() {
   };
 }
 
-async function loadPopup(offline = false, log = null) {
+async function loadPopup(offline = false, log = null, autoLog = false) {
   const elementIds = [
     "show-decisions",
-    "host-folder", "auto-launch", "browse-host", "launcher-message",
+    "host-folder", "auto-launch", "auto-log", "browse-host", "launcher-message",
     "host-port",
     "save-port",
     "port-message",
@@ -98,7 +98,8 @@ async function loadPopup(offline = false, log = null) {
           log = null;
           return { ok: true, log, filename: "Practice-two-sum.txt" };
         }
-        if (message.type === "GET_LAUNCH_STATE") return { autoLaunch: true };
+        if (message.type === "GET_LAUNCH_STATE") return { autoLaunch: true, autoLog };
+        if (message.type === "SAVE_AUTO_LOG") return { ok: true };
         if (message.type === "START_INTERVIEW") return { ok: false, error: "Run setup.ps1" };
         if (offline && ["HOST_HEALTH", "GET_HOST_STATUS"].includes(message.type)) return { ok: false };
         if (message.type === "GET_HOST_PORT") {
@@ -200,8 +201,18 @@ test("offline practice uses Start Log and the shared Stop without any interview 
   await elements["stop-interview"].listeners.click();
   assert.deepEqual(runtimeMessages.map((m) => m.type), ["START_LOG", "STOP_LOG"]);
   assert.equal(runtimeMessages[0].tabId, 42);
-  assert.match(elements["action-message"].textContent, /Practice-two-sum.txt/);
+  assert.match(elements["action-message"].textContent, /host\/logs\/no-mic\/Practice-two-sum.txt/);
   assert.equal(elements["start-interview"].disabled, false);
+});
+
+test("Auto log loads the saved preference and saves checkbox changes", async () => {
+  assert.equal((await loadPopup(true)).elements["auto-log"].checked, false);
+  const { elements, runtimeMessages } = await loadPopup(true, null, true);
+  assert.equal(elements["auto-log"].checked, true);
+  elements["auto-log"].checked = false;
+  await elements["auto-log"].listeners.change();
+  assert.equal(runtimeMessages.at(-1).type, "SAVE_AUTO_LOG");
+  assert.equal(runtimeMessages.at(-1).enabled, false);
 });
 
 test("a reopened practice popup shows progress without polling the host", async () => {

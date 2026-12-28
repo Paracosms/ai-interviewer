@@ -16,7 +16,7 @@ function loadBackground(fetchImpl = null, session = {}) {
       },
       local: {
         async get(key) {
-          return { [key]: storage[key] };
+          return Object.fromEntries([key].flat().map((name) => [name, storage[name]]));
         },
         async set(values) {
           Object.assign(storage, values);
@@ -53,8 +53,6 @@ function loadBackground(fetchImpl = null, session = {}) {
     browser,
     fetch,
     AbortController,
-    Blob,
-    URL,
     clearTimeout,
     setTimeout: (...args) => setTimeout(...args).unref(),
     console,
@@ -248,8 +246,8 @@ test("only popup can launch or browse and manual mode stays offline", async () =
   assert.deepEqual(events, ["health"]);
 });
 
-function practiceFixture(session = {}) {
-  const background = loadBackground(null, session);
+function practiceFixture(session = {}, fetchImpl = null) {
+  const background = loadBackground(fetchImpl, session);
   const tab = { tab: { id: 7 }, url: start.payload.pageUrl };
   const messages = [];
   background.browser.tabs.sendMessage = async (id, message) => {
@@ -263,6 +261,138 @@ function practiceFixture(session = {}) {
   background.browser.runtime.sendNativeMessage = async () => messages.push("native");
   return { ...background, tab, messages };
 }
+
+const openingRun = {
+  type: "LOG_ATTEMPT", action: "Run", id: "first", code: "return 42", language: "python",
+  problem: "https://leetcode.com/problems/two-sum",
+};
+
+test("Auto log is opt-in and starts offline with the first attempt and its result", async () => {
+  const checks = [];
+  const { listener, browser, tab, messages } = practiceFixture({}, async (url) => {
+    checks.push(url);
+    throw new Error("offline");
+  });
+  assert.equal((await listener({ type: "GET_LAUNCH_STATE" })).autoLog, false);
+  assert.equal((await listener(openingRun, tab)).ok, false);
+  assert.deepEqual(checks, []);
+  assert.equal((await listener({ type: "SAVE_AUTO_LOG", enabled: true }, tab)).ok, false);
+  assert.equal((await listener({ type: "SAVE_AUTO_LOG", enabled: true })).ok, true);
+  assert.equal((await listener({ type: "GET_LAUNCH_STATE" })).autoLog, true);
+  assert.equal((await listener(openingRun, { ...tab, url: "https://neetcode.io/practice" })).ok, false);
+
+  const [first, submit] = await Promise.all([
+    listener(openingRun, tab),
+    listener({ ...openingRun, action: "Submission", id: "second", code: "return 43" }, tab),
+  ]);
+  assert.equal(first.log.count, 1);
+  assert.deepEqual(submit.binding, first.binding);
+  assert.equal((await listener({ type: "GET_LOG_STATUS" })).log.count, 2);
+  assert.deepEqual(checks, ["http://127.0.0.1:8765/health"]);
+  assert.deepEqual(messages.map((message) => message.type), ["REQUEST_PAGE_STATE", "SET_TAB_LOG"]);
+  await listener({ ...first.binding, type: "LOG_RESULT", id: "first", result: "Wrong Answer" }, tab);
+  browser.runtime.sendNativeMessage = async (_, { action, report, filename }) => {
+    assert.equal(action, "save_practice");
+    assert.match(report, /1\. Run[^\n]*\nWrong Answer[\s\S]*return 42/);
+    assert.match(report, /2\. Submission[^\n]*\nAccepted[\s\S]*return 43/);
+    return { ok: true, filename };
+  };
+  const saved = await listener({ ...submit.binding, type: "LOG_RESULT", id: "second", result: "Accepted", accepted: true }, tab);
+  assert.match(saved.filename, /^Practice-two-sum-.*\.txt$/);
+  assert.equal((await listener({ type: "GET_LOG_STATUS" })).log, null);
+});
+
+function problemSwitchFixture() {
+  const { listener, browser, storage } = practiceFixture({}, async () => { throw new Error("offline"); });
+  storage.autoLog = true;
+  const meeting = "https://neetcode.io/problems/meeting-schedule";
+  const merge = "https://neetcode.io/problems/merge-intervals";
+  const tab = { tab: { id: 7 }, url: meeting + "/question" };
+  const page = { pageUrl: tab.url, problemTitle: "Meeting Rooms", editorDetected: true };
+  const reports = [];
+  browser.tabs.sendMessage = async (_, message) =>
+    message.type === "REQUEST_PAGE_STATE" ? { pageState: { ...page } } : { ok: true };
+  browser.runtime.sendNativeMessage = async (_, request) => {
+    reports.push(request);
+    return { ok: true, filename: request.filename };
+  };
+  const run = { ...openingRun, problem: meeting, code: "def canAttendMeetings()" };
+  const submit = { ...openingRun, problem: merge, code: "def merge()", action: "Submission", id: "merge" };
+  function navigate() {
+    page.pageUrl = merge + "/question";
+    page.problemTitle = "Merge Intervals";
+  }
+  return { listener, browser, storage, tab, run, submit, reports, navigate };
+}
+
+for (const id of [7, 8]) {
+  test(`Auto log saves unfinished Meeting Rooms and starts Merge Intervals in tab ${id}`, async () => {
+    const { listener, tab, run, submit, reports, navigate } = problemSwitchFixture();
+    const first = await listener(run, tab);
+    const wrong = { ...first.binding, type: "LOG_RESULT", id: run.id, result: "Wrong Answer" };
+    await listener(wrong, tab);
+    navigate();
+    const next = { tab: { id }, url: submit.problem + "/question" };
+    const second = await listener(submit, next);
+    assert.equal(second.ok, true);
+    assert.equal(second.log.title, "Merge Intervals");
+    assert.equal(second.log.count, 1);
+    assert.equal(reports.length, 1);
+    assert.match(reports[0].filename, /^Practice-meeting-schedule-/);
+    assert.match(reports[0].report, /Wrong Answer[\s\S]*canAttendMeetings/);
+    assert.doesNotMatch(reports[0].report, /def merge/);
+    assert.equal((await listener(wrong, tab)).ok, false);
+    await listener({ ...second.binding, type: "LOG_RESULT", id: submit.id, result: "Accepted", accepted: true }, next);
+    assert.equal(reports.length, 2);
+    assert.match(reports[1].filename, /^Practice-merge-intervals-/);
+    assert.match(reports[1].report, /^Merge Intervals\n[\s\S]*1\. Submission[^\n]*\nAccepted[\s\S]*def merge/);
+    assert.doesNotMatch(reports[1].report, /canAttendMeetings/);
+  });
+}
+
+test("switching requires a verified page, enabled Auto log and a successful save", async () => {
+  const { listener, browser, storage, tab, run, submit, reports, navigate } = problemSwitchFixture();
+  await listener(run, tab);
+  assert.equal((await listener(submit, tab)).ok, false);
+  navigate();
+  storage.autoLog = false;
+  assert.equal((await listener(submit, tab)).ok, false);
+  assert.equal(reports.length, 0);
+  storage.autoLog = true;
+  browser.runtime.sendNativeMessage = async () => ({ ok: false, error: "Disk full." });
+  assert.equal((await listener(submit, tab)).ok, false);
+  const { log } = await listener({ type: "GET_LOG_STATUS" });
+  assert.equal(log.title, "Meeting Rooms");
+  assert.equal(log.count, 1);
+  assert.match(log.error, /Disk full/);
+});
+
+test("Auto log cannot replace a manually started log", async () => {
+  const { listener, tab, submit, reports, navigate } = problemSwitchFixture();
+  await listener({ type: "START_LOG", tabId: tab.tab.id });
+  navigate();
+  assert.equal((await listener(submit, tab)).ok, false);
+  assert.equal(reports.length, 0);
+  assert.equal((await listener({ type: "GET_LOG_STATUS" })).log.title, "Meeting Rooms");
+});
+
+test("Auto log checks the configured host and skips running or transitioning interviews", async () => {
+  let sessionStatus;
+  const { listener, storage, tab, messages } = practiceFixture({}, async (url) => {
+    assert.equal(url, "http://127.0.0.1:8766/health");
+    return { ok: true, status: 200, async json() {
+      return { ok: true, protocolVersion: 1, hostVersion: "1", port: 8766, sessionStatus };
+    } };
+  });
+  storage.hostPort = 8766;
+  await listener({ type: "SAVE_AUTO_LOG", enabled: true });
+  for (sessionStatus of ["running", "starting", "reconnecting", "stopping"]) {
+    assert.equal((await listener(openingRun, tab)).ok, false);
+  }
+  assert.deepEqual(messages, []);
+  sessionStatus = "stopped";
+  assert.equal((await listener(openingRun, tab)).ok, true);
+});
 
 test("practice remains local across background suspension and exports ordered full snapshots", async () => {
   const session = {};
@@ -293,7 +423,12 @@ test("practice remains local across background suspension and exports ordered fu
   assert.equal((await resumed.listener({ type: "GET_LOG_STATUS" })).log.count, 2);
   assert.equal((await resumed.listener({ type: "GET_TAB_LOG" }, tab)).log.started, binding.started);
   let report;
-  resumed.browser.downloads = { async download({ url }) { report = await (await fetch(url)).text(); } };
+  resumed.browser.runtime.sendNativeMessage = async (name, request) => {
+    assert.equal(name, "local.ai_interviewer");
+    assert.equal(request.action, "save_practice");
+    report = request.report;
+    return { ok: true, filename: request.filename };
+  };
   assert.equal((await resumed.listener({ type: "STOP_LOG" }, tab)).ok, false);
   const response = await resumed.listener({ type: "STOP_LOG" });
   assert.match(response.filename, /^Practice-two-sum-.*\.txt$/);
@@ -306,12 +441,65 @@ test("practice remains local across background suspension and exports ordered fu
   assert.deepEqual(resumed.requests, []);
 });
 
-test("failed log download preserves the session for another Stop", async () => {
+test("only an accepted submission saves once and includes the final result without an open popup", async () => {
+  const session = {};
+  const { listener, browser, tab, messages, requests } = practiceFixture(session);
+  const reports = [];
+  browser.runtime.sendNativeMessage = async (_, request) => {
+    assert.equal(request.action, "save_practice");
+    reports.push(request.report);
+    return { ok: true, filename: request.filename };
+  };
+  await listener({ type: "START_LOG", tabId: 7 });
+  const binding = messages[1].log;
+  const attempt = (id, action) => listener({
+    ...binding, type: "LOG_ATTEMPT", id, action, language: "python", code: "draft " + id,
+  }, tab);
+  const result = (id, accepted) => listener({
+    ...binding, type: "LOG_RESULT", id, accepted, result: accepted ? "Accepted" : "Wrong Answer",
+  }, tab);
+  await attempt("first", "Run");
+  await result("first", true); // Even a mislabelled result cannot stop a Run.
+  await attempt("second", "Submission");
+  await result("second", false);
+  await attempt("final", "Submission");
+  await result("second", true); // A stale result must not close the latest attempt.
+  assert.equal(reports.length, 0);
+  await Promise.all([result("final", true), result("final", true)]);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0], /3\. Submission[^\n]*\nAccepted[\s\S]*draft final/);
+  assert.equal(session.practiceLog, null);
+  assert.equal(messages.at(-1).type, "SET_TAB_LOG");
+  assert.equal(messages.at(-1).log, null);
+  assert.deepEqual(requests, []);
+});
+
+test("failed auto-save keeps the accepted submission and shows a manual retry", async () => {
+  const { listener, browser, tab, messages } = practiceFixture();
+  await listener({ type: "START_LOG", tabId: 7 });
+  const binding = messages[1].log;
+  await listener({ ...binding, type: "LOG_ATTEMPT", id: "final", action: "Submission",
+    language: "python", code: "return 42" }, tab);
+  browser.runtime.sendNativeMessage = async () => ({ ok: false, error: "Disk full." });
+  await listener({ ...binding, type: "LOG_RESULT", id: "final", result: "Accepted", accepted: true }, tab);
+  const { log } = await listener({ type: "GET_LOG_STATUS" });
+  assert.match(log.error, /Disk full.*Stop to retry/);
+  browser.runtime.sendNativeMessage = async (_, { report, filename }) => {
+    assert.match(report, /Accepted[\s\S]*return 42/);
+    assert.doesNotMatch(report, /Incomplete log/);
+    return { ok: true, filename };
+  };
+  assert.equal((await listener({ type: "STOP_LOG" })).ok, true);
+});
+
+test("a missing or outdated native helper preserves the session for another Stop", async () => {
   const { listener, browser } = practiceFixture();
   await listener({ type: "START_LOG", tabId: 7 });
-  browser.downloads = { async download() { throw new Error("download blocked"); } };
+  browser.runtime.sendNativeMessage = async () => { throw new Error("missing helper"); };
   assert.equal((await listener({ type: "STOP_LOG" })).ok, false);
+  browser.runtime.sendNativeMessage = async () => ({ ok: false, error: "Unknown launcher action." });
+  assert.match((await listener({ type: "STOP_LOG" })).error, /native\/install.py/);
   assert.equal((await listener({ type: "GET_LOG_STATUS" })).log.title, "Two Sum");
-  browser.downloads.download = async () => 1;
+  browser.runtime.sendNativeMessage = async (_, { filename }) => ({ ok: true, filename });
   assert.equal((await listener({ type: "STOP_LOG" })).ok, true);
 });

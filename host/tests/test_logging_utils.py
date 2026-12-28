@@ -3,8 +3,16 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from interviewer.config import load_config
 from interviewer.logging_utils import SessionJsonLogger
 from interviewer.transcript_utils import generate_transcript, transcript_filename
+
+
+def test_voice_logs_are_separate_from_practice_and_transcripts(tmp_path: Path) -> None:
+    config = load_config(env_file=tmp_path / ".env", environ={"GEMINI_API_KEY": "test"})
+    path = SessionJsonLogger(config.logs_dir).start()
+    assert path.parent == tmp_path / "logs/interview"
+    assert config.transcripts_dir == tmp_path / "transcripts"
 
 
 def test_session_log_uses_machine_local_timestamps(tmp_path: Path) -> None:

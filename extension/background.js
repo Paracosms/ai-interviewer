@@ -147,10 +147,11 @@
       }
       return { ...payload, httpStatus: response.status, port };
     } catch (error) {
-      const message = error?.name === "AbortError"
+      const timedOut = error?.name === "AbortError";
+      const message = timedOut
         ? `Local interviewer host request timed out on port ${port}.`
         : hostOfflineMessage(port);
-      return { ok: false, error: message, port };
+      return { ok: false, error: message, port, timedOut };
     } finally {
       clearTimeout(timeout);
     }
@@ -161,10 +162,13 @@
   let browsing = false;
   let location = null;
 
-  async function native(action, port) {
+  async function native(action, options = {}) {
     try {
-      return await browser.runtime.sendNativeMessage("local.ai_interviewer", { action, port });
+      return await browser.runtime.sendNativeMessage("local.ai_interviewer", { action, ...options });
     } catch {
+      if (action === "save_practice") {
+        return { ok: false, error: "Firefox helper unavailable. Run python -I native/install.py." };
+      }
       return { ok: false, error: "Firefox launcher unavailable. Run setup.ps1 or start run.ps1 manually." };
     }
   }
@@ -177,7 +181,7 @@
         return { ok: false, error: health.error + " Enable automatic launch or run run.ps1." };
       }
       phase = "Starting server…";
-      const launched = await native("launch", port);
+      const launched = await native("launch", { port });
       if (!launched.ok) return launched;
       location = launched;
       phase = "Validating server…";
@@ -206,9 +210,17 @@
     return result;
   }
 
+  async function canAutoStartLog() {
+    if (phase || (await browser.storage.local.get("autoLog")).autoLog !== true) return false;
+    const health = await requestHost("/health");
+    return !phase && (health.ok ? ["stopped", "error"].includes(health.sessionStatus)
+      : !health.httpStatus && !health.timedOut);
+  }
+
   async function handleMessage(message, sender = {}) {
     const type = message?.type;
-    if (["START_LOG", "STOP_LOG", "GET_LOG_STATUS", "START_INTERVIEW", "BROWSE_HOST", "GET_LOCATION", "SAVE_AUTO_LAUNCH", "SAVE_HOST_PORT", "GET_LAUNCH_STATE"].includes(type)
+    if (["START_LOG", "STOP_LOG", "GET_LOG_STATUS", "START_INTERVIEW", "BROWSE_HOST", "GET_LOCATION",
+        "SAVE_AUTO_LAUNCH", "SAVE_AUTO_LOG", "SAVE_HOST_PORT", "GET_LAUNCH_STATE"].includes(type)
         && sender.url !== browser.runtime.getURL("popup/popup.html")) {
       return { ok: false, error: "Open the extension popup to use this control." };
     }
@@ -219,11 +231,17 @@
       startError = "";
       return practiceLog.start(message.tabId);
     }
-    if (type === "STOP_LOG") return practiceLog.stop();
-    if (type === "LOG_ATTEMPT" || type === "LOG_RESULT") return practiceLog.record(message, sender);
+    if (type === "STOP_LOG") return practiceLog.stop(native);
+    if (type === "LOG_ATTEMPT" || type === "LOG_RESULT") {
+      return practiceLog.record(message, sender, native, canAutoStartLog);
+    }
     if (type === "GET_LAUNCH_STATE") {
-      const { autoLaunch } = await browser.storage.local.get("autoLaunch");
-      return { phase, startError, browsing, location, autoLaunch: autoLaunch !== false };
+      const { autoLaunch, autoLog } = await browser.storage.local.get(["autoLaunch", "autoLog"]);
+      return { phase, startError, browsing, location, autoLaunch: autoLaunch !== false, autoLog: autoLog === true };
+    }
+    if (type === "SAVE_AUTO_LOG") {
+      await browser.storage.local.set({ autoLog: message.enabled === true });
+      return { ok: true };
     }
     if (await practiceLog.active()) {
       return { ok: false, error: "Stop the practice log before using the interviewer." };

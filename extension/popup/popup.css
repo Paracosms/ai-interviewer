@@ -69,6 +69,21 @@ h2 {
   flex: 1;
 }
 
+.checkbox-row {
+  display: flex;
+  gap: 12px;
+}
+
+.checkbox-row label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.checkbox-row input {
+  margin: 0;
+}
+
 .port-row {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -209,6 +224,7 @@ dd {
 }
 
 .message {
+  overflow-wrap: anywhere;
   min-height: 16px;
   margin: 7px 0 0;
   color: #fbbf24;

@@ -7,6 +7,7 @@
   const elements = {
     decisions: $("show-decisions"),
     autoLaunch: $("auto-launch"),
+    autoLog: $("auto-log"),
     folder: $("host-folder"),
     browse: $("browse-host"),
     launcherMessage: $("launcher-message"),
@@ -136,6 +137,7 @@
     elements.browse.disabled = busy || browsing || active;
     elements.decisions.disabled = !ready || changingLog || Boolean(log);
     elements.autoLaunch.disabled = busy || Boolean(log);
+    elements.autoLog.disabled = busy;
     elements.port.disabled = Boolean(log);
     elements.savePort.disabled = busy || active;
     elements.stop.disabled = changingLog || (!log && !hostStatus.running && hostStatus.status !== "starting" && hostStatus.status !== "reconnecting");
@@ -294,6 +296,7 @@
     phase = state.phase;
     browsing = Boolean(state.browsing);
     elements.autoLaunch.checked = state.autoLaunch;
+    elements.autoLog.checked = state.autoLog;
     if (state.location) showLocation(state.location);
     if (!log && state.startError && state.startError !== lastStartError) {
       showMessage(elements.actionMessage, state.startError);
@@ -354,7 +357,7 @@
       const response = await browser.runtime.sendMessage({ type, tabId: activeTabId });
       if (!response?.ok) throw new Error(response?.error || "Could not update the practice log.");
       log = response.log;
-      if (response.filename) showMessage(elements.actionMessage, `Downloading ${response.filename}`);
+      if (response.filename) showMessage(elements.actionMessage, `Saved to host/logs/no-mic/${response.filename}`);
     } catch (error) {
       showMessage(elements.actionMessage, error.message);
     } finally {
@@ -400,6 +403,9 @@
   });
   elements.autoLaunch.addEventListener("change", () => browser.runtime.sendMessage({
     type: "SAVE_AUTO_LAUNCH", enabled: elements.autoLaunch.checked,
+  }));
+  elements.autoLog.addEventListener("change", () => browser.runtime.sendMessage({
+    type: "SAVE_AUTO_LOG", enabled: elements.autoLog.checked,
   }));
   elements.savePort.addEventListener("click", () => savePort());
   elements.volume.addEventListener("focus", () => { volumeEditing = true; });

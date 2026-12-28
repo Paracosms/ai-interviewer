@@ -81,6 +81,7 @@ function loadContent({
     },
   };
   let requestPageState;
+  let fallbackSnapshot;
   const browser = {
     runtime: {
       getURL() {
@@ -105,6 +106,7 @@ function loadContent({
     browser,
     document,
     window,
+    practiceCapture: { setLog(_, snapshot) { fallbackSnapshot = snapshot; } },
     clearTimeout,
     console,
     setInterval(callback) {
@@ -119,6 +121,8 @@ function loadContent({
   return {
     messages,
     window,
+    fallbackSnapshot() { return fallbackSnapshot(); },
+    setTitle(text) { titleElement.textContent = text; },
     tick() {
       intervals[0]();
     },
@@ -232,6 +236,30 @@ test("NeetCode starts on the Question tab and excludes hints from the statement"
   const solution = await latestPageState(harness);
   assert.equal(solution.detected, false);
   assert.match(solution.error, /NeetCode Question tab/);
+});
+
+test("a NeetCode log uses the updated heading and discards the previous editor on navigation", async () => {
+  const harness = loadContent({
+    url: "https://neetcode.io/problems/meeting-schedule/question",
+    title: "Meeting Rooms",
+    description: "Problem description. ".repeat(20),
+    descriptionSelector: "app-prompt app-article .article-prose",
+  });
+  const snapshot = (code) => harness.dispatch({
+    source: "leetcode-ai-interviewer-page-bridge", protocolVersion: 1, type: "CODE_SNAPSHOT",
+    payload: { code, language: "python", editorDetected: true },
+  });
+  snapshot("def canAttendMeetings()");
+  assert.equal(harness.fallbackSnapshot().code, "def canAttendMeetings()");
+  const url = "https://neetcode.io/problems/merge-intervals/question";
+  harness.navigate(url, new URL(url).pathname);
+  assert.equal(harness.fallbackSnapshot(), null);
+  harness.setTitle("Merge Intervals");
+  snapshot("def merge()");
+  const { pageState } = await harness.requestPageState({ type: "REQUEST_PAGE_STATE", forLog: true });
+  assert.equal(pageState.pageUrl, url);
+  assert.equal(pageState.problemTitle, "Merge Intervals");
+  assert.equal(harness.fallbackSnapshot().code, "def merge()");
 });
 
 test("a successful interview start resumes a previously paused editor", async () => {
