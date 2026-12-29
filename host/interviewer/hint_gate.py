@@ -74,12 +74,20 @@ class HintGate:
         candidate_unproductively_looping: bool = False,
         current_phase: InterviewPhase = "warmup",
         last_hint_level: int = 0,
+        explicit_only: bool = False,
         now: float | None = None,
     ) -> HintDecision:
         """Return whether the model may ask one constrained Socratic question."""
 
         if not session_running:
             return HintDecision(False, "No interview is currently running.")
+
+        if explicit_only and not candidate_explicitly_requested_help:
+            return HintDecision(
+                False,
+                "In a CoderPad sandbox, hints require an explicit request in the candidate's own words. "
+                "Pauses, errors, typing and reconnections are not requests.",
+            )
 
         if last_hint_level >= len(HINT_LEVEL_ORDER):
             return HintDecision(

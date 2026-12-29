@@ -4,7 +4,13 @@
   const $ = (id) => document.getElementById(id);
   const TIMER_TICK_INTERVAL_MS = 250;
   const STATUS_REFRESH_INTERVAL_MS = 5000;
+  const CODERPAD_ORIGINS = { origins: ["https://app.coderpad.io/sandbox*"] };
+  const isSandbox = (url) => /^https:\/\/app\.coderpad\.io\/sandbox\/?(?:[?#]|$)/.test(url || "");
   const elements = {
+    coderpad: $("coderpad-settings"),
+    problemInput: $("problem-input"),
+    allowCoderpad: $("allow-coderpad"),
+    coderpadStatus: $("coderpad-status"),
     decisions: $("show-decisions"),
     autoLaunch: $("auto-launch"),
     autoLog: $("auto-log"),
@@ -39,6 +45,7 @@
   };
 
   let activeTabId = null;
+  let sandboxTab = false;
   let phase = "";
   let starting = false;
   let log = null;
@@ -98,13 +105,27 @@
     return pageState?.detected === true;
   }
 
+  function describeSandbox() {
+    if (log || !hostStatus.running || hostStatus.site !== "coderpad") return "";
+    if (hostStatus.codeSyncStatus === "disconnected") {
+      return `CoderPad sync paused. ${hostStatus.syncNote || ""}`;
+    }
+    const run = hostStatus.lastRun;
+    const result = !run ? "no runs yet" : run.status === "uncertain"
+      ? `run ${run.number} could not be matched, press Run again`
+      : `run ${run.number} ${run.status}`;
+    return `CoderPad mock · revision ${hostStatus.codeVersion} · ${result}`;
+  }
+
   function render() {
     const port = elements.port.value || "configured port";
     elements.hostStatus.textContent = log ? "Offline practice" : hostHealth.ok
       ? `Connected on ${hostHealth.port ?? port}`
       : (hostHealth.error || `Not running on ${port}`);
+    elements.coderpad.hidden = !sandboxTab;
+    elements.coderpadStatus.textContent = describeSandbox();
     elements.problemStatus.textContent = problemDetected()
-      ? "Detected"
+      ? (sandboxTab ? "CoderPad sandbox ready" : "Detected")
       : (pageState?.error || "Not detected");
     elements.problemTitle.textContent = pageState?.problemTitle || "—";
     elements.language.textContent = pageState?.language || "—";
@@ -121,7 +142,7 @@
       ? "Preparing interviewer hints"
       : (hostStatus.problemAnalysisStatus === "error"
         ? "Interviewer hints unavailable"
-        : (hostStatus.hintsEligible ? "Eligible" : "Locked"));
+        : (hostStatus.hintsEligible ? (hostStatus.site === "coderpad" ? "Only when you ask" : "Eligible") : "Locked"));
     elements.lastError.textContent = log ? "—" : hostStatus.lastError || hostStatus.problemAnalysisError || "—";
     elements.volumeValue.textContent = `${elements.volume.value}%`;
     const busy = !ready || changingLog || starting || Boolean(phase);
@@ -129,7 +150,8 @@
     elements.volume.disabled = Boolean(log);
     elements.voice.disabled = busy || active;
     elements.start.disabled = busy || active || browsing;
-    elements.startLog.disabled = elements.start.disabled;
+    elements.startLog.disabled = elements.start.disabled || sandboxTab; // Logs are LeetCode and NeetCode only.
+    elements.problemInput.disabled = active;
     const status = log
       ? log.error || `Logging ${log.title} · ${log.count} attempt${log.count === 1 ? "" : "s"}${log.pending ? " · Waiting for result" : ""}`
       : phase || (starting ? "Checking server…" : "");
@@ -172,11 +194,24 @@
     }
     let response = null;
     try {
-      response = await browser.tabs.sendMessage(activeTabId, { type: "REQUEST_PAGE_STATE" });
+      response = await browser.tabs.sendMessage(activeTabId, {
+        type: sandboxTab ? "REQUEST_CODERPAD_STATE" : "REQUEST_PAGE_STATE",
+      });
     } catch (_error) {
       // The active tab may be outside the supported problem pages.
     }
-    pageState = response?.pageState || null;
+    if (!sandboxTab) {
+      pageState = response?.pageState || null;
+      return;
+    }
+    const state = response?.state;
+    pageState = {
+      detected: state?.ready === true,
+      error: state ? state.error : "Reload the CoderPad sandbox tab.",
+      problemTitle: "Pasted problem",
+      language: "python3",
+      code: state?.code,
+    };
   }
 
   async function refreshStatus({ clearActionMessage = true } = {}) {
@@ -324,7 +359,13 @@
 
   async function requestInterview() {
     if (!problemDetected()) {
-      showMessage(elements.actionMessage, "The problem and editor must be detected before starting.");
+      showMessage(elements.actionMessage, sandboxTab
+        ? (pageState?.error || "The CoderPad sandbox is not ready.")
+        : "The problem and editor must be detected before starting.");
+      return;
+    }
+    if (sandboxTab && elements.problemInput.value.trim().length < 20) {
+      showMessage(elements.actionMessage, "Paste the problem statement first.");
       return;
     }
     elements.start.disabled = true;
@@ -332,17 +373,19 @@
     const response = await browser.runtime.sendMessage({
       type: "START_INTERVIEW",
       tabId,
-      payload: {
-        protocolVersion: 1,
-        pageUrl: pageState.pageUrl,
-        problemSlug: pageState.problemSlug,
-        problemTitle: pageState.problemTitle,
-        problemText: pageState.problemText,
-        language: pageState.language,
-        code: pageState.code,
-        codeVersion: pageState.codeVersion,
-        voice: elements.voice.value,
-      },
+      payload: sandboxTab
+        ? { site: "coderpad", problemText: elements.problemInput.value, voice: elements.voice.value }
+        : {
+          protocolVersion: 1,
+          pageUrl: pageState.pageUrl,
+          problemSlug: pageState.problemSlug,
+          problemTitle: pageState.problemTitle,
+          problemText: pageState.problemText,
+          language: pageState.language,
+          code: pageState.code,
+          codeVersion: pageState.codeVersion,
+          voice: elements.voice.value,
+        },
     });
     if (!response?.ok) {
       showMessage(elements.actionMessage, response?.error || "The interview could not be started.");
@@ -414,6 +457,15 @@
   elements.voice.addEventListener("focus", () => { voiceEditing = true; });
   elements.voice.addEventListener("blur", () => { voiceEditing = false; });
   elements.voice.addEventListener("change", () => saveVoice());
+  elements.problemInput.addEventListener("input", () => browser.runtime.sendMessage({
+    type: "SAVE_CODERPAD_PROBLEM", text: elements.problemInput.value,
+  }));
+  // Firefox does not grant a site added by an update until the user allows it.
+  elements.allowCoderpad.addEventListener("click", async () => {
+    if (!await browser.permissions.request(CODERPAD_ORIGINS)) return;
+    elements.allowCoderpad.hidden = true;
+    showMessage(elements.actionMessage, "Access allowed. Reload your CoderPad sandbox tab.");
+  });
   elements.refresh.addEventListener("click", () => refreshStatus());
   elements.start.addEventListener("click", () => startInterview());
   elements.startLog.addEventListener("click", () => changeLog("START_LOG"));
@@ -436,6 +488,14 @@
   (async () => {
     const activeTab = await findActiveTab();
     activeTabId = activeTab?.id ?? null;
+    sandboxTab = isSandbox(activeTab?.url);
+    if (browser.permissions?.contains) {
+      elements.allowCoderpad.hidden = await browser.permissions.contains(CODERPAD_ORIGINS);
+    }
+    if (sandboxTab) {
+      const draft = await browser.runtime.sendMessage({ type: "GET_CODERPAD_PROBLEM" });
+      elements.problemInput.value = draft?.text || "";
+    }
     await Promise.all([refreshLauncher(), refreshStatus()]);
     ready = true;
     render();

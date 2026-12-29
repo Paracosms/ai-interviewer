@@ -133,6 +133,23 @@ h2 {
   width: 100%;
 }
 
+#problem-input {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 6px 8px;
+  resize: vertical;
+  font-size: 12px;
+}
+
+#allow-coderpad {
+  width: 100%;
+}
+
+#coderpad-status {
+  color: #5eead4;
+}
+
 label,
 dt {
   color: #9ca3af;
@@ -141,6 +158,7 @@ dt {
 
 input,
 select,
+textarea,
 button {
   max-width: 100%;
   border: 1px solid #4b5563;

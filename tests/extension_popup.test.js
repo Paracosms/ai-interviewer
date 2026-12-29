@@ -19,6 +19,7 @@ function makeElement() {
 
 async function loadPopup(offline = false, log = null, autoLog = false) {
   const elementIds = [
+    "coderpad-settings", "problem-input", "allow-coderpad", "coderpad-status",
     "show-decisions",
     "host-folder", "auto-launch", "auto-log", "browse-host", "launcher-message",
     "host-port",

@@ -1,6 +1,7 @@
 # LeetCode AI Interviewer
 
-A Windows app for voice-based mock interviews and silent practice logs on LeetCode and NeetCode. The
+A Windows app for voice-based mock interviews on LeetCode, NeetCode and a personal CoderPad sandbox,
+and silent practice logs on LeetCode and NeetCode. The
 project follows the implementation brief in
 `C:\Users\Andrew\Downloads\Project_Overview.md`.
 
@@ -51,6 +52,59 @@ An unavailable or pending result keeps its code snapshot. The active log
 belongs to one tab and problem. If you used **Start Log** manually, click
 **Stop** before switching problems. Save any active log before quitting
 Firefox. Closing the popup is safe.
+
+## CoderPad sandbox mock
+
+Bring your own problem and write Python 3 in your personal
+[CoderPad sandbox](https://app.coderpad.io/sandbox). The extension runs only on
+`app.coderpad.io/sandbox`, never on interview pads.
+
+### Set up
+
+1. Restart the local host so it runs 0.1.3, and install the signed 0.1.19
+   extension.
+2. Firefox does not grant a site that an update adds. Open the popup and click
+   **Allow CoderPad sandbox access**.
+3. Reload the sandbox tab.
+
+### Run a mock
+
+1. In the sandbox, choose the single-file **Python 3** language (not Python
+   Project or Python 2) and wait for the editor.
+2. Open the popup on that tab and paste your problem. The first line becomes the
+   title. The draft survives closing the popup until Firefox exits.
+3. Click **Start Interview**. Only that tab is observed, and you can switch tabs
+   freely.
+4. Say "ready to test" when you finish. Propose your own tests first. For each
+   case, predict the output, press **Run**, and explain any difference.
+5. Click **Stop** to end the session and observation.
+
+The editor is streamed as numbered revisions, including off-screen lines. Each
+Run records the exact code the sandbox sent, with its console output,
+tracebacks, stops and CoderPad halts. Output stays with the code that ran, even
+if you edit before it finishes. A run that cannot be matched to code is flagged
+on the toolbar icon and in the popup. The interviewer asks you to run it again
+when you next talk about it, without interrupting you.
+
+The interviewer offers no hints unless you ask, for example "Can I get a hint?"
+"I'm stuck" on its own does not count. Printed text such as "all tests passed"
+is only console output. The sandbox has no verdicts.
+
+Sync pauses if the selected tab leaves the sandbox, shows a different pad or
+switches away from Python 3, and resumes when it returns. Closing the tab ends
+observation for that mock. A **!** on the toolbar icon means sync is paused or
+the last run could not be matched, and the popup says which.
+
+### Sandbox limits
+
+- Only **Run** (button, Ctrl+Enter or Ctrl+S) is captured. Commands typed into
+  the console prompt are not.
+- Sandbox tabs in one Firefox profile share a pad. Edits made in a second
+  sandbox tab appear in the selected tab and are captured. Runs started there are
+  flagged instead of read.
+- Capture relies on the sandbox's editor object and execution socket. If
+  CoderPad changes them, the popup reports an unavailable editor or runs stop
+  appearing.
 
 ## Voice interview requirements
 
@@ -171,7 +225,7 @@ Build from the repository root:
 ```
 
 The script generates readable source artifacts under
-`extension/dist/leetcode_ai_interviewer-0.1.18.zip`, runs `web-ext lint`, and
+`extension/dist/leetcode_ai_interviewer-0.1.19.zip`, runs `web-ext lint`, and
 keeps the stable Gecko ID:
 
 ```text
@@ -291,6 +345,9 @@ node --check extension\leetcode_results.js
 node --check extension\practice_log.js
 node --check extension\popup\popup.js
 node --check extension\popup\decisions.js
+node --check extension\coderpad_bridge.js
+node --check extension\coderpad_content.js
+node --check extension\coderpad_session.js
 ```
 
 The Python tests cover state versioning, port/configuration validation,
@@ -303,6 +360,9 @@ problem extraction failure/success, complete code payloads, bridge-message
 validation, default port `8765`, port validation and storage, host-offline
 messaging, and that subsequent requests use the saved port. Practice tests
 cover snapshots, result parsing, host isolation and saving local reports.
+CoderPad tests cover the sandbox's execution protocol, revision numbering, run
+matching, pause and resume, tab isolation, the hint and audio rules, and printed
+success text. All of them run offline with fake Gemini sessions.
 
 ## Manual release validation
 
@@ -320,7 +380,7 @@ suite uses fake Live sessions and cannot prove external service behavior.
 
 ## Known limitations
 
-1. Supported platforms are LeetCode and NeetCode in Firefox for Windows.
+1. Supported platforms are LeetCode, NeetCode and the CoderPad sandbox in Firefox for Windows.
 2. Voice interviews require headphones or a headset.
 3. Changes to either site's page layout or editor may require compatibility updates.
 4. Gemini model availability depends on your API project. The primary analysis model is `gemini-helium`

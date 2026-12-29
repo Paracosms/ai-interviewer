@@ -14,7 +14,7 @@ import aiohttp
 from .audio_io import AudioIO
 from .logging_utils import SessionJsonLogger
 from .state import InteractionMode, InterviewState
-from .turn_taking import RESPONSE_HOLD_SECONDS
+from .turn_taking import RESPONSE_HOLD_SECONDS, requests_help
 
 
 DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
@@ -109,6 +109,7 @@ class FocusController:
         self.pending = False
         self.retried = False
         self.retry_allowed = False
+        self.reply_intent = ""
 
     @property
     def focused(self) -> bool:
@@ -147,7 +148,11 @@ class FocusController:
         if not self.pending and not self.text:
             self.start()
             self.speaking = False
+        if not self.text:
+            self.state.clear_help_request()  # New words replace an unused request.
         self.text = (self.text + text)[-1800:]
+        if self.state.strict_assistance and requests_help(self.text):
+            self.state.record_help_request()
         self.pending = True
         self.allowed = False
         self.audio.hold_model_output()
@@ -160,7 +165,9 @@ class FocusController:
         self.task = asyncio.create_task(self.decide(), name="focus-decision")
 
     def typing(self) -> None:
-        if self.focused or (self.allowed and self.text):
+        # A direct answer may finish. In CoderPad, typing also cuts off ordinary chatter.
+        chatter = self.state.strict_assistance and self.reply_intent == "discussion"
+        if self.focused or (self.allowed and self.text and not chatter):
             return
         self.state.set_interaction_mode("focus")
         self.logger.log("interaction_mode_changed", {"mode": "focus", "source": "typing"})
@@ -202,6 +209,8 @@ class FocusController:
             intent = "wait"
         elif local in ("complete", "resume"):
             intent = local
+        elif self.state.strict_assistance and requests_help(self.text):
+            intent = "question"  # Answerable even if the classifier is unavailable.
         else:
             try:
                 intent, probabilities = await asyncio.wait_for(self.classify(), RESPONSE_HOLD_SECONDS - 0.12)
@@ -232,9 +241,11 @@ class FocusController:
         if previous != mode:
             self.logger.log("interaction_mode_changed", {"mode": mode, "source": source})
         self.pending = False
+        self.reply_intent = intent
         self.retry_allowed = intent in ("question", "complete", "resume")
+        typing_in_sandbox = self.state.strict_assistance and self.state.candidate_is_typing()
         self.allowed = self.retry_allowed or (
-            intent == "discussion" and not self.focused)
+            intent == "discussion" and not self.focused and not typing_in_sandbox)
         self.logger.log("focus_decision", {
             "previousMode": previous, "mode": mode, "intent": intent, "source": source,
             "respond": self.allowed, "latencyMs": round(1000 * (time.monotonic() - started)),

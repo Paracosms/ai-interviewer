@@ -47,7 +47,7 @@ function loadBackground(fetchImpl = null, session = {}) {
       },
     };
   });
-  const source = ["practice_log.js", "background.js"].map((name) =>
+  const source = ["practice_log.js", "coderpad_session.js", "background.js"].map((name) =>
     fs.readFileSync(path.join(__dirname, "..", "extension", name), "utf8")).join("\n");
   vm.runInNewContext(source, {
     browser,

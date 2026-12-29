@@ -5,6 +5,14 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
 
 - The Firefox extension reads the current problem and editor code on
   `leetcode.com/problems/*` and `neetcode.io/problems/*` practice pages.
+- In a CoderPad mock, the extension reads the editor of the sandbox tab you
+  started from, the code each **Run** sends, its console output and the pad ID.
+  It watches the page's own execution connection without sending on it, does not
+  forward its access tokens, and does not run on interview pads. The problem you
+  paste stays in Firefox session storage. The local host sends it to Gemini for
+  analysis, and sends code and console output to Gemini Live when the interview
+  tools request them. Session logs record run numbers, status and sizes, not code
+  or output.
 - Practice logging keeps the problem name and link, timestamps, complete code
   snapshots and test outcomes in Firefox extension session storage. It runs
   without a microphone or Gemini model. **Auto log** checks the local server

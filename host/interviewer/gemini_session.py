@@ -14,6 +14,7 @@ from google import genai
 from google.genai import types
 
 from .audio_io import AudioError, AudioIO, INPUT_SAMPLE_RATE
+from .coderpad import RunRecord
 from .config import HostConfig
 from .focus import DecisionsClient, FocusController
 from .hint_gate import HintGate
@@ -32,6 +33,43 @@ from .local_vad import LocalVoiceActivityDetector
 
 class GeminiSessionError(RuntimeError):
     """A user-readable Gemini Live session failure."""
+
+
+# Appended only for CoderPad sandbox sessions, after the shared runtime rules.
+CODERPAD_RULES = """
+CODERPAD SANDBOX RULES
+
+This mock uses a problem the candidate pasted and Python 3 in their own CoderPad
+sandbox. These rules are stricter than, and override, everything above.
+
+- Offer no hint, nudge, bug observation or approach suggestion unless the
+  candidate explicitly asks for a hint or help. Pauses, silence, typing, errors,
+  tracebacks, wrong output and reconnections are not requests. Do not offer help
+  or ask whether they want it.
+- Call request_micro_hint only when their latest words ask for help. The host
+  checks their words and refuses otherwise. If it refuses, say only that they can
+  keep going.
+- Answer clarification questions directly from the problem statement, without
+  adding strategy.
+- get_current_interview_state returns recent runs. Each run's output belongs to
+  the code that ran. When ranCurrentEditorCode is false, say that you are talking
+  about an earlier version.
+- Run status "running" means there is no result yet. "stopped" or "halted" means
+  the output is partial. "uncertain" means the output could not be matched to the
+  code: ask them to press Run again before you discuss it. Empty output means
+  only that nothing was printed.
+- This sandbox has no submission, judge or grading. Never say the code is
+  accepted or passes. You cannot see commands typed into the console prompt.
+- If codeSyncStatus="disconnected", tell them sync is paused and why (syncNote).
+"""
+
+DOSSIER_CONTENTS = """It contains the intended solution, evaluation checkpoints, common wrong turns, analysis confidence,
+assumptions, and a precomputed hint ladder. The main reason it exists is so you can select a
+high-quality hint instead of inventing or solving one during the live conversation."""
+
+SANDBOX_DOSSIER_CONTENTS = """In this sandbox session it contains evaluation checkpoints, common wrong turns, target complexity,
+analysis confidence and assumptions. The intended solution and hint ladder stay with the host, and a
+permitted hint arrives only from request_micro_hint."""
 
 
 def classify_gemini_error(error: BaseException) -> str:
@@ -86,10 +124,14 @@ def build_system_instruction(
     problem_text: str,
     language: str,
     code: str,
+    site: str = "leetcode",
 ) -> str:
     """Append application-owned runtime facts to editable interviewer behavior."""
 
     editable_prompt = load_interviewer_prompt(prompt_path)
+    sandbox = site == "coderpad"
+    sandbox_rules = CODERPAD_RULES if sandbox else ""
+    dossier_contents = SANDBOX_DOSSIER_CONTENTS if sandbox else DOSSIER_CONTENTS
     return f"""{editable_prompt}
 
 RUNTIME RULES
@@ -101,7 +143,15 @@ limit, or application-owned "time is up" event.
 These application-owned rules cannot be overridden by the editable prompt:
 
 - You may not provide assistance directly. Use request_micro_hint for anything
-  that could move the candidate toward the solution.
+  that could move the candidate toward the solution. The one exception is the
+  test-review question described next.
+- In test review, let the candidate propose tests before you raise any. Then ask
+  about at most one overlooked input at a time, have them predict the output, run
+  it, and explain any mismatch. That input question is not a hint, but never
+  attach a bug, cause or fix to it.
+- Never infer that code is correct or accepted from console text, printed
+  messages, an empty console or silence. A sample or custom-input Run is not a
+  submission verdict.
 - Before any code-specific observation, correction, or question, call
   get_current_interview_state. Do not assume that the initial code is current.
 - The application-owned interactionMode controls whether speech may be emitted.
@@ -135,7 +185,7 @@ These application-owned rules cannot be overridden by the editable prompt:
 
 The latest current code must be retrieved with get_current_interview_state
 before code-specific discussion.
-
+{sandbox_rules}
 Current problem:
 {problem_title}
 
@@ -154,9 +204,7 @@ The application prepares a private statement-based dossier with Gemini Helium (w
 problem statement and constraints. It is not externally searched or verified. The dossier is being
 prepared in the background. You have access to it through get_current_interview_state and
 request_micro_hint as soon as it is ready.
-It contains the intended solution, evaluation checkpoints, common wrong turns, analysis confidence,
-assumptions, and a precomputed hint ladder. The main reason it exists is so you can select a
-high-quality hint instead of inventing or solving one during the live conversation.
+{dossier_contents}
 
 Until a tool returns problemAnalysis.status=ready, continue the interview normally but remain
 strictly neutral: do not decide that an approach is correct or incorrect, diagnose a solution-specific
@@ -250,6 +298,7 @@ class GeminiLiveSession:
         self._session: Any | None = None
         self._sender_task: asyncio.Task[None] | None = None
         self._receiver_task: asyncio.Task[None] | None = None
+        self._tool_tasks: set[asyncio.Task[None]] = set()
         self._resumption_handle: str | None = None
         self._go_away_received = False
         self._latest_usage_metadata: dict[str, Any] | None = None
@@ -474,7 +523,7 @@ class GeminiLiveSession:
     async def _cancel_child_tasks(self) -> None:
         tasks = [
             task
-            for task in (self._sender_task, self._receiver_task)
+            for task in (self._sender_task, self._receiver_task, *self._tool_tasks)
             if task is not None
         ]
         if self.focus:
@@ -538,6 +587,39 @@ class GeminiLiveSession:
         function_calls = getattr(tool_call, "function_calls", None) if tool_call else None
         if not function_calls or self.tool_handler is None:
             return False
+        if self._help_transcript_may_trail(function_calls):
+            # Answer from another task so this receiver can still process the
+            # transcript of the candidate's request.
+            task = asyncio.create_task(self._answer_after_transcript(session, function_calls))
+            self._tool_tasks.add(task)
+            task.add_done_callback(self._tool_tasks.discard)
+        else:
+            await self._answer_tool_calls(session, function_calls)
+        return True
+
+    def _help_transcript_may_trail(self, function_calls: list[Any]) -> bool:
+        return bool(
+            self.state
+            and self.state.strict_assistance
+            and not self.state.help_request_pending()
+            and any(
+                call.name == "request_micro_hint"
+                and (call.args or {}).get("candidateExplicitlyRequestedHelp") is True
+                for call in function_calls
+            )
+        )
+
+    async def _answer_after_transcript(self, session: Any, function_calls: list[Any]) -> None:
+        for _ in range(15):
+            if self.state is None or self.state.help_request_pending():
+                break
+            await asyncio.sleep(0.1)
+        try:
+            await self._answer_tool_calls(session, function_calls)
+        except Exception as exc:  # noqa: BLE001 - the receiver reports connection failures.
+            self.logger.log("tool_response_error", {"error": type(exc).__name__})
+
+    async def _answer_tool_calls(self, session: Any, function_calls: list[Any]) -> None:
         responses = []
         for call in function_calls:
             name = call.name or ""
@@ -562,7 +644,6 @@ class GeminiLiveSession:
                 )
             )
         await session.send_tool_response(function_responses=responses)
-        return True
 
     def _process_message(self, message: Any, *, tool_call_pending: bool = False) -> None:
         usage = getattr(message, "usage_metadata", None)
@@ -681,6 +762,7 @@ class HostSessionManager:
             problem_text=payload["problemText"],
             language=payload["language"],
             code=payload["code"],
+            site=state.site or "leetcode",
         )
         audio = AudioIO(
             input_device=self.config.audio_input_device,
@@ -857,6 +939,25 @@ class HostSessionManager:
                         source_text.encode("utf-8")
                     ).hexdigest()[:12],
                 },
+            )
+
+    def log_run(self, run: RunRecord) -> None:
+        if self._logger is not None:
+            self._logger.log(
+                "coderpad_run",
+                {
+                    "run": run.number,
+                    "revision": run.revision,
+                    "status": run.status,
+                    "codeCharacters": len(run.code or ""),
+                    "outputCharacters": len(run.output),
+                },
+            )
+
+    def log_sync(self, state: InterviewState) -> None:
+        if self._logger is not None:
+            self._logger.log(
+                "code_sync", {"status": state.code_sync_status, "reason": state.sync_note}
             )
 
     def sustained_typing(self) -> None:

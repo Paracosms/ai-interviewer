@@ -138,6 +138,7 @@
           ok: false,
           httpStatus: response.status,
           error: payload.error || `Local host returned HTTP ${response.status}.`,
+          code: payload.code,
           port,
         };
       }
@@ -193,6 +194,8 @@
     if (!["stopped", "error"].includes(health.sessionStatus)) {
       return { ok: false, error: "An interview is already active or changing state." };
     }
+    await coderpadSession.release(); // A binding left from an ended session.
+    if (payload.site === "coderpad") return startSandboxInterview(tabId, payload, port);
     const { pageState } = await browser.tabs.sendMessage(tabId, { type: "REQUEST_PAGE_STATE" });
     if (!pageState?.detected || problemIdentity(pageState.pageUrl) !== problemIdentity(payload.pageUrl)) {
       return { ok: false, error: "The problem changed or the editor is unavailable. Try again." };
@@ -210,6 +213,27 @@
     return result;
   }
 
+  // The candidate pastes the problem, and the selected sandbox tab supplies code.
+  async function startSandboxInterview(tabId, { problemText, voice }, port) {
+    const response = await browser.tabs.sendMessage(tabId, { type: "REQUEST_CODERPAD_STATE" }).catch(() => null);
+    const page = response?.state;
+    if (!page?.ready) return { ok: false, error: page?.error || "Reload the CoderPad sandbox tab and try again." };
+    const problem = String(problemText || "").trim();
+    if (problem.length < 20) return { ok: false, error: "Paste the problem statement first." };
+    const heading = problem.split("\n", 1)[0].replace(/^[#*\s]+|[*\s]+$/g, "");
+    phase = "Starting interview…";
+    const result = await requestHost("/session/start", {
+      method: "POST", port, timeoutMs: START_INTERVIEW_TIMEOUT_MS,
+      body: {
+        protocolVersion: PROTOCOL_VERSION, pageUrl: page.pageUrl, problemSlug: "coderpad-sandbox",
+        problemTitle: heading.slice(0, 80) || "Pasted problem", problemText: problem,
+        language: "python3", code: page.code, codeVersion: 1, codeSourceId: "coderpad", voice,
+      },
+    });
+    if (result.ok) await coderpadSession.bind(tabId, result.sessionId, page.padId, port, page.code);
+    return result;
+  }
+
   async function canAutoStartLog() {
     if (phase || (await browser.storage.local.get("autoLog")).autoLog !== true) return false;
     const health = await requestHost("/health");
@@ -220,9 +244,24 @@
   async function handleMessage(message, sender = {}) {
     const type = message?.type;
     if (["START_LOG", "STOP_LOG", "GET_LOG_STATUS", "START_INTERVIEW", "BROWSE_HOST", "GET_LOCATION",
-        "SAVE_AUTO_LAUNCH", "SAVE_AUTO_LOG", "SAVE_HOST_PORT", "GET_LAUNCH_STATE"].includes(type)
+        "SAVE_AUTO_LAUNCH", "SAVE_AUTO_LOG", "SAVE_HOST_PORT", "GET_LAUNCH_STATE",
+        "GET_CODERPAD_PROBLEM", "SAVE_CODERPAD_PROBLEM"].includes(type)
         && sender.url !== browser.runtime.getURL("popup/popup.html")) {
       return { ok: false, error: "Open the extension popup to use this control." };
+    }
+    if (type?.startsWith("CODERPAD_")) return coderpadSession.relay(message, sender, requestHost);
+    // While a sandbox mock runs, other practice tabs stay out of the session.
+    if ((type === "CODE_UPDATE" || type === "TYPING_ACTIVITY") && await coderpadSession.bound()) {
+      return { ok: false, error: "A CoderPad mock is running." };
+    }
+    // A pasted problem must survive the popup closing.
+    if (type === "SAVE_CODERPAD_PROBLEM") {
+      await browser.storage.session.set({ coderpadProblem: String(message.text ?? "") });
+      return { ok: true };
+    }
+    if (type === "GET_CODERPAD_PROBLEM") {
+      const { coderpadProblem } = await browser.storage.session.get("coderpadProblem");
+      return { ok: true, text: coderpadProblem || "" };
     }
     if (type === "GET_LOG_STATUS") return { log: await practiceLog.status() };
     if (type === "GET_TAB_LOG") return { log: await practiceLog.tabLog(sender.tab?.id) };
@@ -319,6 +358,7 @@
       }
     }
     if (type === "STOP_INTERVIEW") {
+      await coderpadSession.release(); // Stop observing before the session ends.
       return requestHost("/session/stop", {
         method: "POST",
         body: {},
@@ -345,4 +385,5 @@
   }
 
   browser.runtime.onMessage.addListener((message, sender) => handleMessage(message, sender));
+  browser.tabs?.onRemoved?.addListener((tabId) => coderpadSession.tabClosed(tabId, requestHost));
 })();

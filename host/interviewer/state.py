@@ -4,20 +4,28 @@ from __future__ import annotations
 
 import asyncio
 import re
+import secrets
 import time
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .coderpad import RunLog
 from .hint_gate import HINT_WARMUP_SECONDS, HintGate, InterviewPhase
 
 _PROBLEM_URL_RE = re.compile(
     r"https://(leetcode\.com|neetcode\.io)/problems/([^/\s?#]+)(?=[/?#]|$)",
 )
+# Only the personal sandbox. Interview pads live at other paths and never match.
+_CODERPAD_SANDBOX_RE = re.compile(r"https://(app\.coderpad\.io)/(sandbox)(?=/?(?:[?#]|$))")
+_SITES = {"leetcode.com": "leetcode", "neetcode.io": "neetcode", "app.coderpad.io": "coderpad"}
+
+# How long a spoken request for help stays usable by the hint tool.
+HELP_REQUEST_SECONDS = 30.0
 
 
 def problem_identity(url: str) -> tuple[str, str] | None:
     """Identify a problem across its tabs and list parameters."""
-    match = _PROBLEM_URL_RE.match(url)
+    match = _PROBLEM_URL_RE.match(url) or _CODERPAD_SANDBOX_RE.match(url)
     return (match.group(1), match.group(2).lower()) if match else None
 
 
@@ -79,6 +87,38 @@ class InterviewState:
     latest_decision: dict[str, object] | None = None
     decision_revision: int = 0
     decision_changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
+    session_id: str | None = None
+    sync_note: str | None = None
+    help_requested_at: float | None = None
+    run_log: RunLog = field(default_factory=RunLog)
+
+    @property
+    def site(self) -> str | None:
+        identity = problem_identity(self.problem_url) if self.problem_url else None
+        return _SITES[identity[0]] if identity else None
+
+    @property
+    def strict_assistance(self) -> bool:
+        """CoderPad mocks allow help only when the candidate asks for it."""
+        return self.site == "coderpad"
+
+    def record_help_request(self, now: float | None = None) -> None:
+        self.help_requested_at = time.monotonic() if now is None else float(now)
+
+    def clear_help_request(self) -> None:
+        self.help_requested_at = None
+
+    def help_request_pending(self, now: float | None = None) -> bool:
+        if self.help_requested_at is None:
+            return False
+        timestamp = time.monotonic() if now is None else float(now)
+        return timestamp - self.help_requested_at <= HELP_REQUEST_SECONDS
+
+    def set_sync(self, *, paused: bool, reason: str = "", left: bool = False) -> None:
+        self.code_sync_status = "disconnected" if paused else "connected"
+        self.sync_note = (reason or None) if paused else None
+        if paused and left:
+            self.run_log.abandon("The sandbox tab left before this run reported a result.")
 
     def publish_decision(self, decision: dict[str, object] | None) -> None:
         """Wake current viewers, including when clearing a finished session."""
@@ -155,6 +195,10 @@ class InterviewState:
         self.typing_started = None
         self.ignore_typing_burst = False
         self.code_sync_status = "connected"
+        self.session_id = secrets.token_hex(16)
+        self.sync_note = None
+        self.help_requested_at = None
+        self.run_log = RunLog()
 
     def mark_running(self, *, gemini_connected: bool = True) -> None:
         if self.status not in {InterviewStatus.STARTING, InterviewStatus.RECONNECTING}:
@@ -218,6 +262,7 @@ class InterviewState:
             self.code_sync_status = "disconnected"
             raise ProblemChangedError("The active problem changed. Stop and restart the interview.")
         self.code_sync_status = "connected"
+        self.sync_note = None
         self.problem_url = page_url
         if code_version < 0:
             raise StateError("code_version must be nonnegative.")
@@ -244,7 +289,9 @@ class InterviewState:
             self.code_source_id = code_source_id
         if code_changed:
             self.last_code_change_at = timestamp
-            self.interview_phase = "implementation"
+            # Sandbox tests are written in the editor, so edits don't leave testing.
+            if not (self.strict_assistance and self.interview_phase == "testing"):
+                self.interview_phase = "implementation"
             self.code_sync_status = "connected"
         return CodeUpdateResult.RESYNCHRONIZED if source_changed else CodeUpdateResult.APPLIED
 
@@ -283,6 +330,10 @@ class InterviewState:
         self.typing_started = None
         self.ignore_typing_burst = False
         self.code_sync_status = "connected"
+        self.session_id = None
+        self.sync_note = None
+        self.help_requested_at = None
+        self.run_log = RunLog()
 
     def elapsed_seconds(self, *, now: float | None = None) -> float:
         if self.started_at_monotonic is None:
@@ -318,9 +369,14 @@ class InterviewState:
         now: float | None = None,
     ) -> dict[str, object]:
         timestamp = time.monotonic() if now is None else float(now)
+        run = self.run_log.latest
         return {
             "ok": True,
             "protocolVersion": 1,
+            "site": self.site,
+            "sessionId": self.session_id,
+            "syncNote": self.sync_note,
+            "lastRun": None if run is None else {"number": run.number, "status": run.status},
             "running": self.is_active,
             "status": self.status.value,
             "elapsedSeconds": int(self.elapsed_seconds(now=timestamp)),

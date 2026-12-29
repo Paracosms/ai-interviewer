@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "LeetCode AI Interviewer",
-  "version": "0.1.18",
-  "description": "Practice on LeetCode and NeetCode with a voice interviewer or a local code and test log.",
+  "version": "0.1.19",
+  "description": "Voice interview practice on LeetCode, NeetCode or a CoderPad sandbox, or a local code and test log.",
   "browser_specific_settings": {
     "gecko": {
       "id": "leetcode-ai-interviewer@local.invalid",
@@ -21,11 +21,13 @@
   "host_permissions": [
     "https://leetcode.com/problems/*",
     "https://neetcode.io/*",
+    "https://app.coderpad.io/sandbox*",
     "http://127.0.0.1/*"
   ],
   "background": {
     "scripts": [
       "practice_log.js",
+      "coderpad_session.js",
       "background.js"
     ]
   },
@@ -60,6 +62,25 @@
       "js": [
         "leetcode_results.js",
         "page_bridge.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://app.coderpad.io/sandbox*"
+      ],
+      "js": [
+        "coderpad_content.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://app.coderpad.io/sandbox*"
+      ],
+      "js": [
+        "coderpad_bridge.js"
       ],
       "run_at": "document_start",
       "world": "MAIN"

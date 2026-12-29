@@ -54,12 +54,20 @@
       <p id="voice-message" class="message" role="status">Applies to the next interview.</p>
     </section>
 
+    <section id="coderpad-settings" class="settings" aria-labelledby="coderpad-heading" hidden>
+      <h2 id="coderpad-heading">CoderPad sandbox</h2>
+      <label for="problem-input">Paste your problem</label>
+      <textarea id="problem-input" rows="6" maxlength="100000" placeholder="Problem statement and constraints"></textarea>
+    </section>
+    <button id="allow-coderpad" type="button" hidden>Allow CoderPad sandbox access</button>
+
     <div class="actions" aria-label="Interview controls">
       <button id="start-interview" class="primary" type="button">Start Interview</button>
       <button id="start-log" type="button" title="Log locally without a microphone or Gemini. An accepted submission saves and stops the log." disabled>Start Log</button>
       <button id="stop-interview" class="danger" type="button" disabled>Stop</button>
       <button id="toggle-focus" type="button">Enter Focus</button>
     </div>
+    <p id="coderpad-status" class="message" role="status"></p>
     <p id="log-status" class="message" role="status"></p>
     <p id="action-message" class="message" role="status"></p>
 

@@ -53,6 +53,37 @@ _FOCUS_DIRECT_PREFIXES = (
 )
 
 
+# "Pointer" is left out: in an interview it usually means a variable.
+_HINT_WORD = r"(?:hint|nudge|clue)s?"
+_SOME_HINT = rf"(?:(?:a|an|another|one|some|any)\s+)?(?:(?:small|quick|little|tiny|slight)\s+)?{_HINT_WORD}\b"
+_HELP_REQUEST = re.compile(
+    rf"\b(?:can|could|may)\s+i\s+(?:please\s+)?(?:get|have|ask for)\s+(?:{_SOME_HINT}|(?:some\s+)?help\b)"
+    rf"|\b(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:give|offer|share)\s+(?:me\s+)?{_SOME_HINT}"
+    rf"|\b(?:give|offer)\s+me\s+{_SOME_HINT}"
+    rf"|\b(?:do you have|have you got)\s+{_SOME_HINT}"
+    rf"|\bi(?:'d| would)?\s+(?:need|want|like|love|take|could use)\s+(?:{_SOME_HINT}|(?:some\s+|a little\s+|a bit of\s+)?help\b)"
+    rf"|\b{_HINT_WORD},?\s+please\b|\bany\s+{_HINT_WORD}$|^(?:(?:a|another|one more)\s+)?{_HINT_WORD}$"
+    r"|\b(?:can|could|would|will)\s+you\s+(?:please\s+)?help\b"
+    r"(?!\s+me\s+(?:understand|clarify|with the (?:problem|question|statement|wording)))"
+    r"|(?:^|,)\s*(?:(?:um|uh|okay|ok|so|please)[, ]+)*help me(?: out)?\b"
+    r"(?!\s+(?:understand|clarify))"
+    r"|\bpoint me in the right direction\b"
+)
+_HELP_DECLINED = re.compile(
+    rf"\b(?:no|not|don't|do not|without|never)\b(?:\s+\w+){{0,3}}?\s+(?:{_HINT_WORD}|help)\b"
+)
+
+
+def requests_help(text: str) -> bool:
+    """Return true only when the candidate explicitly asks for a hint or help."""
+
+    normalized = " ".join(str(text or "").lower().replace("\u2019", "'").split())
+    return any(
+        _HELP_REQUEST.search(clause.strip()) and not _HELP_DECLINED.search(clause)
+        for clause in re.split(r"[.?!;]|\bbut\b", normalized)
+    )
+
+
 def permits_quick_response(text: str) -> bool:
     """Return true only for an explicit question or candidate handoff."""
 

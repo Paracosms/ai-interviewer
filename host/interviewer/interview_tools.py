@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from google.genai import types
 
+from .coderpad import RunRecord
 from .hint_gate import HintGate
 from .problem_analysis import ProblemAnalysisContext
 from .state import InterviewState, InterviewStatus
@@ -22,7 +23,9 @@ def build_interview_tools() -> list[types.Tool]:
             "Return the latest authoritative problem, language, complete code buffer, "
             "code version, elapsed time, hint status, and background problem-analysis status. "
             "Once analysis is ready, this also returns the private solution dossier "
-            "and hint ladder. Call before code-specific or solution-specific discussion."
+            "and hint ladder. In a CoderPad sandbox it returns recent Run records with their "
+            "console output. Call before code-specific, run-specific or solution-specific "
+            "discussion."
         ),
         parameters_json_schema={
             "type": "object",
@@ -98,7 +101,44 @@ class InterviewToolService:
         }
         if self.problem_analysis is not None:
             result["problemAnalysis"] = self.problem_analysis.tool_payload()
+        if self.state.strict_assistance:
+            self._add_sandbox_view(result)
         return result
+
+    def _add_sandbox_view(self, result: dict[str, Any]) -> None:
+        """Report runs, and keep anything hint-shaped behind request_micro_hint."""
+
+        del result["secondsSinceCodeChange"]  # A pause is not a reason to help.
+        result["site"] = "coderpad"
+        result["hintPolicy"] = "explicit_request_only"
+        result["syncNote"] = self.state.sync_note
+        latest = self.state.run_log.latest
+        result["runs"] = [
+            self._run_view(run, include_code=run is latest)
+            for run in self.state.run_log.records[-3:]
+        ]
+        dossier = result.get("problemAnalysis", {}).get("problemDossier")
+        if dossier:
+            dossier.pop("hint_ladder", None)
+            solution = dossier.pop("intended_solution", {})
+            dossier["target_complexity"] = {
+                key: solution.get(key) for key in ("time_complexity", "space_complexity")
+            }
+
+    def _run_view(self, run: RunRecord, *, include_code: bool) -> dict[str, Any]:
+        view: dict[str, Any] = {"run": run.number, "editorRevision": run.revision, "status": run.status}
+        if run.code is not None:
+            view["ranCurrentEditorCode"] = run.code == self.state.code
+            if include_code and run.code != self.state.code:
+                view["executedCode"] = run.code
+        if run.status != "running":
+            output = run.output
+            if len(output) > 4_000:
+                output = f"{output[:1_500]}\n[... output truncated ...]\n{output[-2_500:]}"
+            view["consoleOutput"] = output
+        if run.note:
+            view["note"] = run.note
+        return view
 
     def request_micro_hint(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.problem_analysis is not None and self.problem_analysis.status != "ready":
@@ -119,6 +159,10 @@ class InterviewToolService:
         now = self.clock()
         explicit = args.get("candidateExplicitlyRequestedHelp") is True
         looping = args.get("candidateUnproductivelyLooping") is True
+        strict = self.state.strict_assistance
+        if strict:
+            # The model's own report is not enough. The host must have heard the request.
+            explicit = explicit and self.state.help_request_pending(now=now)
         decision = self.hint_gate.evaluate(
             session_running=self.state.status == InterviewStatus.RUNNING,
             elapsed_seconds=self.state.elapsed_seconds(now=now),
@@ -128,15 +172,18 @@ class InterviewToolService:
             candidate_unproductively_looping=looping,
             current_phase=self.state.current_interview_phase(now=now),
             last_hint_level=self.state.last_hint_level,
+            explicit_only=strict,
             now=now,
         )
         if decision.allowed:
             self.state.last_hint_at = now
             self.state.last_hint_level += 1
+            self.state.clear_help_request()  # One request permits one hint.
         result = decision.as_dict()
         analysis = self.problem_analysis.analysis if self.problem_analysis is not None else None
         if decision.allowed and analysis is not None:
-            result["problemAnalysis"] = self.problem_analysis.tool_payload()
+            if not strict:
+                result["problemAnalysis"] = self.problem_analysis.tool_payload()
             ladder = analysis.dossier.hint_ladder
             index = min(max(0, self.state.last_hint_level - 1), len(ladder) - 1)
             hint_obj = ladder[index]

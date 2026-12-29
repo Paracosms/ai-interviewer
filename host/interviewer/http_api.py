@@ -12,6 +12,7 @@ from typing import Any, Mapping, Protocol
 from aiohttp import web
 
 from . import HOST_VERSION, PROTOCOL_VERSION
+from .coderpad import RunRecord
 from .config import DEFAULT_GEMINI_VOICE, HostConfig, SUPPORTED_GEMINI_VOICES
 from .focus import INTENT
 from .hint_gate import HintGate
@@ -30,8 +31,14 @@ MAXIMUMS = {
     "problemText": 100_000,
     "language": 100,
     "code": 50_000,
+    "sessionId": 64,
+    "runId": 100,
+    "output": 30_000,
+    "note": 300,
+    "reason": 300,
 }
 
+RUN_RESULTS = {"finished", "stopped", "halted", "uncertain"}
 ALLOWED_EXTENSION_ORIGIN_PREFIX = "moz-extension://"
 
 
@@ -59,6 +66,8 @@ class SessionController(Protocol):
     async def start(self, payload: dict[str, Any], state: InterviewState) -> None: ...
     async def stop(self) -> None: ...
     def log_code_update(self, result: str, state: InterviewState) -> None: ...
+    def log_run(self, run: RunRecord) -> None: ...
+    def log_sync(self, state: InterviewState) -> None: ...
     def sustained_typing(self) -> None: ...
 
     def log_interaction_mode(self, source: str, state: InterviewState) -> None: ...
@@ -149,6 +158,14 @@ def _required_code_version(payload: Mapping[str, Any]) -> int:
     return value
 
 
+def _optional_session_id(payload: Mapping[str, Any]) -> str | None:
+    return None if payload.get("sessionId") is None else _required_text(payload, "sessionId")
+
+
+def _optional_note(payload: Mapping[str, Any], key: str) -> str:
+    return "" if payload.get(key) is None else _bounded_text(payload, key)
+
+
 def _optional_code_source_id(payload: Mapping[str, Any]) -> str | None:
     value = payload.get("codeSourceId")
     if value is None:
@@ -161,7 +178,9 @@ def _optional_code_source_id(payload: Mapping[str, Any]) -> str | None:
 def _required_problem_url(payload: Mapping[str, Any]) -> str:
     page_url = _required_text(payload, "pageUrl")
     if problem_identity(page_url) is None:
-        raise ApiError("pageUrl must be an HTTPS problem URL from LeetCode or NeetCode.")
+        raise ApiError(
+            "pageUrl must be an HTTPS problem URL from LeetCode or NeetCode, or the CoderPad sandbox."
+        )
     return page_url
 
 
@@ -181,19 +200,25 @@ def validate_start_payload(
 ) -> dict[str, Any]:
     _require_protocol(payload)
     page_url = _required_problem_url(payload)
+    # A pasted CoderPad problem can be short. Scraped pages shorter than this failed to extract.
+    sandbox = problem_identity(page_url)[0] == "app.coderpad.io"
+    minimum = 20 if sandbox else 200
     problem_text = _required_text(payload, "problemText")
-    if len(problem_text.strip()) < 200:
-        raise ApiError("problemText must contain at least 200 characters.")
+    if len(problem_text.strip()) < minimum:
+        raise ApiError(f"problemText must contain at least {minimum} characters.")
     voice = payload.get("voice", default_voice)
     if not isinstance(voice, str) or voice not in SUPPORTED_GEMINI_VOICES:
         raise ApiError("voice must be one of the supported Gemini voices.")
+    language = _required_text(payload, "language")
+    if sandbox and language != "python3":
+        raise ApiError("CoderPad mocks support Python 3 only.")
     return {
         "protocolVersion": PROTOCOL_VERSION,
         "pageUrl": page_url,
         "problemSlug": _required_text(payload, "problemSlug"),
         "problemTitle": _required_text(payload, "problemTitle"),
         "problemText": problem_text,
-        "language": _required_text(payload, "language"),
+        "language": language,
         "code": _bounded_text(payload, "code"),
         "codeVersion": _required_code_version(payload),
         "codeSourceId": _optional_code_source_id(payload),
@@ -211,6 +236,41 @@ def validate_code_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
         "code": _bounded_text(payload, "code"),
         "codeVersion": _required_code_version(payload),
         "codeSourceId": _optional_code_source_id(payload),
+        "sessionId": _optional_session_id(payload),
+    }
+
+
+def validate_run_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    _require_protocol(payload)
+    result = {
+        "sessionId": _required_text(payload, "sessionId"),
+        "runId": _required_text(payload, "runId"),
+        "phase": payload.get("phase"),
+    }
+    if result["phase"] == "started":
+        result["code"] = _bounded_text(payload, "code")
+        result["codeVersion"] = _required_code_version(payload)
+    elif result["phase"] == "finished":
+        result["status"] = payload.get("status")
+        if result["status"] not in RUN_RESULTS:
+            raise ApiError("status must be finished, stopped, halted or uncertain.")
+        result["output"] = _bounded_text(payload, "output")
+        result["note"] = _optional_note(payload, "note")
+    else:
+        raise ApiError("phase must be started or finished.")
+    return result
+
+
+def validate_sync_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    _require_protocol(payload)
+    paused, left = payload.get("paused"), payload.get("left", False)
+    if not isinstance(paused, bool) or not isinstance(left, bool):
+        raise ApiError("paused and left must be true or false.")
+    return {
+        "sessionId": _required_text(payload, "sessionId"),
+        "paused": paused,
+        "left": left,
+        "reason": _optional_note(payload, "reason"),
     }
 
 
@@ -334,7 +394,65 @@ async def session_start(request: web.Request) -> web.Response:
             {"ok": False, "error": "The interview stopped before it became ready."},
             status=502,
         )
-    return _json_response({"ok": True, "status": "running"})
+    return _json_response({"ok": True, "status": "running", "sessionId": runtime.state.session_id})
+
+
+def _session_conflict(state: InterviewState, session_id: str | None) -> web.Response | None:
+    """Keep other tabs and earlier sessions out of a session-bound interview."""
+
+    if session_id is None and not state.strict_assistance:
+        return None  # LeetCode and NeetCode updates identify themselves by problem URL.
+    if state.is_active and session_id == state.session_id:
+        return None
+    return _json_response(
+        {
+            "ok": False,
+            "error": "That interview session has ended or belongs to another tab.",
+            "code": "session_ended",
+        },
+        status=409,
+    )
+
+
+async def session_run(request: web.Request) -> web.Response:
+    runtime = _runtime(request)
+    try:
+        payload = validate_run_payload(await _read_json(request))
+    except ApiError as exc:
+        return _json_response({"ok": False, "error": exc.message}, status=exc.status)
+    if conflict := _session_conflict(runtime.state, payload["sessionId"]):
+        return conflict
+    if not runtime.state.strict_assistance:
+        return _json_response(
+            {"ok": False, "error": "Run capture applies to CoderPad sandbox sessions."}, status=409
+        )
+    runs = runtime.state.run_log
+    if payload["phase"] == "started":
+        record = runs.start(payload["runId"], code=payload["code"], revision=payload["codeVersion"])
+    else:
+        record = runs.finish(
+            payload["runId"],
+            status=payload["status"],
+            output=payload["output"],
+            note=payload["note"],
+        )
+    if record is None:
+        return _json_response({"ok": True, "result": "ignored_duplicate"})
+    runtime.controller.log_run(record)
+    return _json_response({"ok": True, "result": "applied", "run": record.number, "status": record.status})
+
+
+async def session_sync(request: web.Request) -> web.Response:
+    runtime = _runtime(request)
+    try:
+        payload = validate_sync_payload(await _read_json(request))
+    except ApiError as exc:
+        return _json_response({"ok": False, "error": exc.message}, status=exc.status)
+    if conflict := _session_conflict(runtime.state, payload["sessionId"]):
+        return conflict
+    runtime.state.set_sync(paused=payload["paused"], reason=payload["reason"], left=payload["left"])
+    runtime.controller.log_sync(runtime.state)
+    return _json_response({"ok": True, "codeSyncStatus": runtime.state.code_sync_status})
 
 
 async def session_code(request: web.Request) -> web.Response:
@@ -343,6 +461,8 @@ async def session_code(request: web.Request) -> web.Response:
         payload = validate_code_payload(await _read_json(request))
     except ApiError as exc:
         return _json_response({"ok": False, "error": exc.message}, status=exc.status)
+    if conflict := _session_conflict(runtime.state, payload["sessionId"]):
+        return conflict
 
     try:
         result = runtime.state.update_code(
@@ -371,12 +491,16 @@ async def session_code(request: web.Request) -> web.Response:
 async def session_activity(request: web.Request) -> web.Response:
     runtime = _runtime(request)
     try:
-        validate_activity_payload(await _read_json(request))
+        payload = await _read_json(request)
+        validate_activity_payload(payload)
+        session_id = _optional_session_id(payload)
     except ApiError as exc:
         return _json_response({"ok": False, "error": exc.message}, status=exc.status)
 
     if not runtime.state.is_active:
         return _json_response({"ok": False, "error": "No interview is running."}, status=409)
+    if conflict := _session_conflict(runtime.state, session_id):
+        return conflict
 
     if runtime.state.mark_typing_activity():
         runtime.controller.sustained_typing()
@@ -461,6 +585,8 @@ def create_app(
     app.router.add_get("/session/decisions", session_decisions)
     app.router.add_post("/session/start", session_start)
     app.router.add_post("/session/code", session_code)
+    app.router.add_post("/session/run", session_run)
+    app.router.add_post("/session/sync", session_sync)
     app.router.add_post("/session/mode", session_mode)
     app.router.add_post("/session/activity", session_activity)
     app.router.add_post("/session/stop", session_stop)
