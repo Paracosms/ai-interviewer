@@ -72,7 +72,7 @@ async def test_health_and_status_endpoints(tmp_path):
         assert await health.json() == {
             "ok": True,
             "protocolVersion": 1,
-            "hostVersion": "0.1.3",
+            "hostVersion": "0.1.4",
             "sessionStatus": "stopped",
             "port": 8765,
         }

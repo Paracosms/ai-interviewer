@@ -133,13 +133,19 @@ h2 {
   width: 100%;
 }
 
-#problem-input {
+#problem-input,
+#instructions-input {
   display: block;
   width: 100%;
   margin-top: 5px;
   padding: 6px 8px;
   resize: vertical;
   font-size: 12px;
+}
+
+label[for="instructions-input"] {
+  display: block;
+  margin-top: 10px;
 }
 
 #allow-coderpad {

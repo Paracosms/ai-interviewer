@@ -91,6 +91,8 @@ class InterviewState:
     sync_note: str | None = None
     help_requested_at: float | None = None
     run_log: RunLog = field(default_factory=RunLog)
+    # The private brief for one CoderPad mock. Never logged or published.
+    interview_instructions: str = field(default="", repr=False)
 
     @property
     def site(self) -> str | None:
@@ -165,6 +167,7 @@ class InterviewState:
         code: str,
         code_version: int,
         code_source_id: str | None = None,
+        interview_instructions: str = "",
         now: float | None = None,
     ) -> None:
         if self.is_active:
@@ -199,6 +202,7 @@ class InterviewState:
         self.sync_note = None
         self.help_requested_at = None
         self.run_log = RunLog()
+        self.interview_instructions = interview_instructions
 
     def mark_running(self, *, gemini_connected: bool = True) -> None:
         if self.status not in {InterviewStatus.STARTING, InterviewStatus.RECONNECTING}:
@@ -228,6 +232,7 @@ class InterviewState:
         self.publish_decision(None)
         self.gemini_connected = False
         self.last_error = message
+        self.interview_instructions = ""
 
     def mark_problem_analysis_ready(self) -> None:
         self.problem_analysis_status = "ready"
@@ -334,6 +339,7 @@ class InterviewState:
         self.sync_note = None
         self.help_requested_at = None
         self.run_log = RunLog()
+        self.interview_instructions = ""
 
     def elapsed_seconds(self, *, now: float | None = None) -> float:
         if self.started_at_monotonic is None:

@@ -383,7 +383,7 @@ test("content script refuses to start outside a ready Python 3 sandbox", async (
   assert.match((await state(stale)).error, /Reload/);
 });
 
-function loadBackground({ session = {}, respond = () => ({ ok: true }) } = {}) {
+function loadBackground({ session = {}, respond = () => ({ ok: true }), hostVersion = "1" } = {}) {
   const requests = [];
   const tabMessages = [];
   const badges = [];
@@ -419,7 +419,7 @@ function loadBackground({ session = {}, respond = () => ({ ok: true }) } = {}) {
     const reply = respond(request);
     if (reply === "offline") throw new Error("refused");
     const body = request.path === "/health"
-      ? { ok: true, protocolVersion: 1, hostVersion: "1", port: 8765, sessionStatus: "stopped" }
+      ? { ok: true, protocolVersion: 1, hostVersion, port: 8765, sessionStatus: "stopped" }
       : { sessionId: "session-1", ...reply };
     return { ok: !reply.httpStatus, status: reply.httpStatus || 200, json: async () => body };
   };
@@ -433,8 +433,9 @@ function loadBackground({ session = {}, respond = () => ({ ok: true }) } = {}) {
     requests, tabMessages, badges, session, popup, bound,
     send: (message, sender = bound) => listener(message, sender),
     remove: async (tabId) => { await onRemoved(tabId); },
-    start: () => listener({ type: "START_INTERVIEW", tabId: 7,
-      payload: { site: "coderpad", problemText: "## Two Sum\nReturn indices of two numbers.", voice: "Kore" } }, popup),
+    start: (extra = {}) => listener({ type: "START_INTERVIEW", tabId: 7,
+      payload: { site: "coderpad", problemText: "## Two Sum\nReturn indices of two numbers.", voice: "Kore",
+        ...extra } }, popup),
     paths: () => requests.map((request) => request.path),
   };
 }
@@ -555,4 +556,45 @@ test("the pasted problem survives closing the popup and only the popup may use i
   await background.send({ type: "SAVE_CODERPAD_PROBLEM", text: "Reverse a list." }, background.popup);
   assert.equal((await background.send({ type: "GET_CODERPAD_PROBLEM" }, background.popup)).text, "Reverse a list.");
   assert.equal((await background.send({ type: "GET_CODERPAD_PROBLEM" }, background.bound)).ok, false);
+});
+
+const startBody = (background) => background.requests.find((request) => request.path === "/session/start")?.body;
+
+test("instructions go to the host as their own field and a blank box adds nothing", async () => {
+  const briefed = loadBackground({ hostVersion: "0.1.4" });
+  assert.equal((await briefed.start({ interviewInstructions: "  Ask a follow-up.\n" })).ok, true);
+  assert.equal(startBody(briefed).interviewInstructions, "Ask a follow-up.");
+  assert.equal(startBody(briefed).problemText, "## Two Sum\nReturn indices of two numbers.");
+
+  const blank = loadBackground();
+  await blank.start();
+  const spaces = loadBackground({ hostVersion: "0.1.3" }); // Older hosts still serve blank mocks.
+  assert.equal((await spaces.start({ interviewInstructions: " \n " })).ok, true);
+  assert.deepEqual(startBody(spaces), startBody(blank));
+  assert.equal("interviewInstructions" in startBody(blank), false);
+});
+
+test("an older host is not allowed to drop instructions silently", async () => {
+  const background = loadBackground({ hostVersion: "0.1.3" });
+  const response = await background.start({ interviewInstructions: "Ask a follow-up." });
+  assert.equal(response.ok, false);
+  assert.match(response.error, /Restart the local host/);
+  assert.deepEqual(background.paths(), ["/health"]);
+});
+
+test("the instructions draft outlives the popup, is popup-only and is cleared by Stop", async () => {
+  const background = loadBackground();
+  const save = { type: "SAVE_CODERPAD_INSTRUCTIONS", text: "Private follow-up." };
+  const read = async () => (await background.send({ type: "GET_CODERPAD_INSTRUCTIONS" }, background.popup)).text;
+  await background.send({ type: "SAVE_CODERPAD_PROBLEM", text: "Reverse a list." }, background.popup);
+  await background.send(save, background.popup);
+  assert.equal(await read(), "Private follow-up.");
+  assert.equal((await background.send(save, background.bound)).ok, false);
+  assert.equal((await background.send({ type: "GET_CODERPAD_INSTRUCTIONS" }, background.bound)).ok, false);
+
+  await background.start();
+  assert.equal(await read(), "Private follow-up."); // Kept while the interview runs.
+  await background.send({ type: "STOP_INTERVIEW" }, background.popup);
+  assert.equal(await read(), "");
+  assert.equal(background.session.coderpadProblem, "Reverse a list.");
 });

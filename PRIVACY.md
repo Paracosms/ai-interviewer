@@ -13,6 +13,12 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
   analysis, and sends code and console output to Gemini Live when the interview
   tools request them. Session logs record run numbers, status and sizes, not code
   or output.
+- Optional CoderPad interview instructions stay in Firefox session storage until
+  you click **Stop** or quit Firefox. The local host holds them in memory for the
+  interview and sends them to Gemini Live in the system instruction. The brief is
+  not sent to problem analysis or written to logs or saved settings. What the
+  interviewer says aloud, including follow-ups taken from the brief, appears in
+  transcripts and in the recent excerpts sent to the Decisions API.
 - Practice logging keeps the problem name and link, timestamps, complete code
   snapshots and test outcomes in Firefox extension session storage. It runs
   without a microphone or Gemini model. **Auto log** checks the local server

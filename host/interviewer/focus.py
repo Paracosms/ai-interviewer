@@ -14,7 +14,7 @@ import aiohttp
 from .audio_io import AudioIO
 from .logging_utils import SessionJsonLogger
 from .state import InteractionMode, InterviewState
-from .turn_taking import RESPONSE_HOLD_SECONDS, requests_help
+from .turn_taking import RESPONSE_HOLD_SECONDS, requests_help, requests_stage_handoff
 
 
 DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
@@ -110,6 +110,7 @@ class FocusController:
         self.retried = False
         self.retry_allowed = False
         self.reply_intent = ""
+        self.replied: str | None = None  # Words behind a finished reply a tool call may continue.
 
     @property
     def focused(self) -> bool:
@@ -123,6 +124,7 @@ class FocusController:
         self.text = self.output = ""
         self.allowed = self.pending = self.speaking = False
         self.has_audio = self.complete = self.retried = False
+        self.replied = None
         return task
 
     def override(self) -> None:
@@ -207,6 +209,8 @@ class FocusController:
         local = fallback(self.text, self.focused)
         if not self.text.strip():
             intent = "wait"
+        elif self.state.interview_instructions and requests_stage_handoff(self.text):
+            intent = "resume"  # Hands the floor back without forcing a phase.
         elif local in ("complete", "resume"):
             intent = local
         elif self.state.strict_assistance and requests_help(self.text):
@@ -291,8 +295,21 @@ class FocusController:
         elif self.allowed and self.text and not self.retried and self.retry_allowed:
             self.retry()
             return
+        if self.allowed:
+            self.replied = self.text
         self.allowed = self.has_audio = self.complete = False
         self.text = self.output = ""
+
+    def tool_call(self) -> None:
+        """Play speech after a tool call when the permitted reply paused before making it.
+
+        Only for sessions with interview instructions, whose debrief reads the code first.
+        """
+        if self.replied is None or not self.state.interview_instructions:
+            return
+        if self.task and not self.task.done():
+            self.task.cancel()  # An expiring reply request must not cut off the continuation.
+        self.allowed, self.text, self.replied = True, self.replied, None
 
     def retry(self) -> None:
         self.retried = True

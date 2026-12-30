@@ -17,9 +17,9 @@ function makeElement() {
   };
 }
 
-async function loadPopup(offline = false, log = null, autoLog = false) {
+async function loadPopup(offline = false, log = null, autoLog = false, sandbox = null) {
   const elementIds = [
-    "coderpad-settings", "problem-input", "allow-coderpad", "coderpad-status",
+    "coderpad-settings", "problem-input", "instructions-input", "allow-coderpad", "coderpad-status",
     "show-decisions",
     "host-folder", "auto-launch", "auto-log", "browse-host", "launcher-message",
     "host-port",
@@ -69,9 +69,10 @@ async function loadPopup(offline = false, log = null, autoLog = false) {
     },
     tabs: {
       async query() {
-        return [{ id: 42 }];
+        return [{ id: 42, url: sandbox?.url }];
       },
       async sendMessage() {
+        if (sandbox) return { state: { ready: true, code: "pass" } };
         return {
           pageState: {
             detected: true,
@@ -91,6 +92,9 @@ async function loadPopup(offline = false, log = null, autoLog = false) {
       async sendMessage(message) {
         runtimeMessages.push(message);
         if (message.type === "GET_LOG_STATUS") return { log };
+        if (message.type === "GET_CODERPAD_PROBLEM") return { ok: true, text: sandbox.problem };
+        if (message.type === "GET_CODERPAD_INSTRUCTIONS") return { ok: true, text: sandbox.instructions };
+        if (message.type.startsWith("SAVE_CODERPAD_") || message.type === "STOP_INTERVIEW") return { ok: true };
         if (message.type === "START_LOG") {
           log = { title: "Two Sum", count: 0, started: now };
           return { ok: true, log };
@@ -286,4 +290,46 @@ test("popup keeps diagnostics behind a closed Advanced disclosure", () => {
       `${id} should remain visible outside Advanced`,
     );
   }
+});
+
+const SANDBOX_TAB = {
+  url: "https://app.coderpad.io/sandbox",
+  problem: "Return indices of two numbers that add up to target.",
+  instructions: "Follow up with a stream.",
+};
+
+test("the CoderPad popup offers optional instructions below the problem", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "extension", "popup", "popup.html"), "utf8");
+  const start = html.indexOf('id="coderpad-settings"');
+  const section = html.slice(start, html.indexOf("</section>", start));
+  assert.match(section, /id="problem-input"[\s\S]*Interview instructions \(optional\)[\s\S]*<textarea id="instructions-input"/);
+});
+
+test("instructions are restored, saved, sent apart from the problem and cleared by Stop", async () => {
+  const { elements, runtimeMessages } = await loadPopup(true, null, false, SANDBOX_TAB);
+  assert.equal(elements["instructions-input"].value, "Follow up with a stream.");
+  assert.equal(elements["instructions-input"].disabled, false);
+  elements["instructions-input"].value = "Then debrief.";
+  elements["instructions-input"].listeners.input();
+  assert.deepEqual({ ...runtimeMessages.at(-1) }, { type: "SAVE_CODERPAD_INSTRUCTIONS", text: "Then debrief." });
+
+  await elements["start-interview"].listeners.click();
+  const { payload } = runtimeMessages.find((message) => message.type === "START_INTERVIEW");
+  assert.equal(payload.problemText, SANDBOX_TAB.problem);
+  assert.equal(payload.interviewInstructions, "Then debrief.");
+
+  await elements["stop-interview"].listeners.click();
+  assert.equal(elements["instructions-input"].value, "");
+  assert.equal(elements["problem-input"].value, SANDBOX_TAB.problem);
+});
+
+test("instructions are locked while an interview runs and stay out of other sites", async () => {
+  const running = await loadPopup(false, null, false, SANDBOX_TAB);
+  assert.equal(running.elements["instructions-input"].disabled, true);
+
+  const leetcode = await loadPopup(true);
+  await leetcode.elements["start-interview"].listeners.click();
+  const { payload } = leetcode.runtimeMessages.find((message) => message.type === "START_INTERVIEW");
+  assert.equal("interviewInstructions" in payload, false);
+  assert.ok(leetcode.runtimeMessages.every(({ type }) => !type.includes("CODERPAD")));
 });

@@ -36,6 +36,7 @@ MAXIMUMS = {
     "output": 30_000,
     "note": 300,
     "reason": 300,
+    "interviewInstructions": 20_000,
 }
 
 RUN_RESULTS = {"finished", "stopped", "halted", "uncertain"}
@@ -212,6 +213,8 @@ def validate_start_payload(
     language = _required_text(payload, "language")
     if sandbox and language != "python3":
         raise ApiError("CoderPad mocks support Python 3 only.")
+    # An optional private brief for sandbox mocks. Other sites ignore it.
+    instructions = _optional_note(payload, "interviewInstructions").strip() if sandbox else ""
     return {
         "protocolVersion": PROTOCOL_VERSION,
         "pageUrl": page_url,
@@ -223,6 +226,7 @@ def validate_start_payload(
         "codeVersion": _required_code_version(payload),
         "codeSourceId": _optional_code_source_id(payload),
         "voice": voice,
+        "interviewInstructions": instructions,
     }
 
 
@@ -363,6 +367,7 @@ async def session_start(request: web.Request) -> web.Response:
         code=payload["code"],
         code_version=payload["codeVersion"],
         code_source_id=payload["codeSourceId"],
+        interview_instructions=payload["interviewInstructions"],
     )
 
     try:

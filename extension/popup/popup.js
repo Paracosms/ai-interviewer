@@ -9,6 +9,7 @@
   const elements = {
     coderpad: $("coderpad-settings"),
     problemInput: $("problem-input"),
+    instructionsInput: $("instructions-input"),
     allowCoderpad: $("allow-coderpad"),
     coderpadStatus: $("coderpad-status"),
     decisions: $("show-decisions"),
@@ -152,6 +153,7 @@
     elements.start.disabled = busy || active || browsing;
     elements.startLog.disabled = elements.start.disabled || sandboxTab; // Logs are LeetCode and NeetCode only.
     elements.problemInput.disabled = active;
+    elements.instructionsInput.disabled = active;
     const status = log
       ? log.error || `Logging ${log.title} · ${log.count} attempt${log.count === 1 ? "" : "s"}${log.pending ? " · Waiting for result" : ""}`
       : phase || (starting ? "Checking server…" : "");
@@ -374,7 +376,8 @@
       type: "START_INTERVIEW",
       tabId,
       payload: sandboxTab
-        ? { site: "coderpad", problemText: elements.problemInput.value, voice: elements.voice.value }
+        ? { site: "coderpad", problemText: elements.problemInput.value,
+            interviewInstructions: elements.instructionsInput.value, voice: elements.voice.value }
         : {
           protocolVersion: 1,
           pageUrl: pageState.pageUrl,
@@ -413,6 +416,7 @@
     if (log) return changeLog("STOP_LOG");
     elements.stop.disabled = true;
     const response = await browser.runtime.sendMessage({ type: "STOP_INTERVIEW" });
+    elements.instructionsInput.value = ""; // The instructions belong to the stopped interview.
     if (!response?.ok) {
       showMessage(elements.actionMessage, response?.error || "The interview could not be stopped cleanly.");
     }
@@ -460,6 +464,9 @@
   elements.problemInput.addEventListener("input", () => browser.runtime.sendMessage({
     type: "SAVE_CODERPAD_PROBLEM", text: elements.problemInput.value,
   }));
+  elements.instructionsInput.addEventListener("input", () => browser.runtime.sendMessage({
+    type: "SAVE_CODERPAD_INSTRUCTIONS", text: elements.instructionsInput.value,
+  }));
   // Firefox does not grant a site added by an update until the user allows it.
   elements.allowCoderpad.addEventListener("click", async () => {
     if (!await browser.permissions.request(CODERPAD_ORIGINS)) return;
@@ -495,6 +502,8 @@
     if (sandboxTab) {
       const draft = await browser.runtime.sendMessage({ type: "GET_CODERPAD_PROBLEM" });
       elements.problemInput.value = draft?.text || "";
+      const brief = await browser.runtime.sendMessage({ type: "GET_CODERPAD_INSTRUCTIONS" });
+      elements.instructionsInput.value = brief?.text || "";
     }
     await Promise.all([refreshLauncher(), refreshStatus()]);
     ready = true;

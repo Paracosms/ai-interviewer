@@ -61,7 +61,7 @@ Bring your own problem and write Python 3 in your personal
 
 ### Set up
 
-1. Restart the local host so it runs 0.1.3, and install the signed 0.1.19
+1. Restart the local host so it runs 0.1.4, and install the signed 0.1.20
    extension.
 2. Firefox does not grant a site that an update adds. Open the popup and click
    **Allow CoderPad sandbox access**.
@@ -72,7 +72,8 @@ Bring your own problem and write Python 3 in your personal
 1. In the sandbox, choose the single-file **Python 3** language (not Python
    Project or Python 2) and wait for the editor.
 2. Open the popup on that tab and paste your problem. The first line becomes the
-   title. The draft survives closing the popup until Firefox exits.
+   title. The draft survives closing the popup until Firefox exits. You can add
+   [interview instructions](#interview-instructions) below it.
 3. Click **Start Interview**. Only that tab is observed, and you can switch tabs
    freely.
 4. Say "ready to test" when you finish. Propose your own tests first. For each
@@ -94,6 +95,32 @@ Sync pauses if the selected tab leaves the sandbox, shows a different pad or
 switches away from Python 3, and resumes when it returns. Closing the tab ends
 observation for that mock. A **!** on the toolbar icon means sync is paused or
 the last run could not be matched, and the popup says which.
+
+### Interview instructions
+
+**Interview instructions (optional)** is a private brief for one mock, up to
+20,000 characters. It can set the opening, follow-ups, discussion and debrief.
+You control timing. When a stage has nothing left to ask, the interviewer is
+told to say "Got it." and wait. Say these to move on, even while it is silent
+in Focus:
+
+- "Base saved" when your first solution is done.
+- "Discussion" to start the discussion.
+- "Debrief" to get feedback.
+
+Say the phrase on its own, for example "Okay, base saved." The base problem
+stays as you pasted it. The hint rules, code and Run sync and the limits on
+correctness claims still apply. A debrief may name bugs and better approaches,
+because you asked for feedback. Stage timing and privacy depend on the model
+following its instructions. In testing it sometimes raised a discussion question
+before "Discussion".
+
+The brief goes only into the live interviewer's system instruction. Problem
+analysis, hint preparation, logs and saved settings do not receive it, so a hint
+during a follow-up still comes from the base problem. Transcripts record what is
+said aloud, including follow-ups the interviewer asks. A blank box changes
+nothing. The draft survives closing the popup, and **Stop** clears it while the
+pasted problem stays.
 
 ### Sandbox limits
 
@@ -225,7 +252,7 @@ Build from the repository root:
 ```
 
 The script generates readable source artifacts under
-`extension/dist/leetcode_ai_interviewer-0.1.19.zip`, runs `web-ext lint`, and
+`extension/dist/leetcode_ai_interviewer-0.1.20.zip`, runs `web-ext lint`, and
 keeps the stable Gecko ID:
 
 ```text

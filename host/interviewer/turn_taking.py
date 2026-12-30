@@ -73,6 +73,20 @@ _HELP_DECLINED = re.compile(
     rf"\b(?:no|not|don't|do not|without|never)\b(?:\s+\w+){{0,3}}?\s+(?:{_HINT_WORD}|help)\b"
 )
 
+# Stage commands for sessions with interview instructions. The words must open a
+# sentence and then end it or meet a comma, so narration that mentions them stays silent.
+_STAGE_HANDOFF = re.compile(
+    r"(?:(?:okay|ok|alright|all right|so|yeah|um|uh)[, ]+)*"
+    r"(?:base,?(?: is)? saved|discussion|de-?brief)(?:[, ]+(?:now|please))?(?= ?(?:,|$))"
+)
+
+
+def requests_stage_handoff(text: str) -> bool:
+    """Return true when the candidate says "Base saved", "Discussion" or "Debrief"."""
+
+    normalized = " ".join(str(text or "").lower().split())
+    return any(_STAGE_HANDOFF.match(part.strip()) for part in re.split(r"[.!?;:]", normalized))
+
 
 def requests_help(text: str) -> bool:
     """Return true only when the candidate explicitly asks for a hint or help."""
