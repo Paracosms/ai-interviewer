@@ -5,6 +5,9 @@ and silent practice logs on LeetCode and NeetCode. The
 project follows the implementation brief in
 `C:\Users\Andrew\Downloads\Project_Overview.md`.
 
+For recurring issues, see the [changelog and regression tests](CHANGELOG.md).
+It records why behavior changed, which fixes were reversed, and what to retest.
+
 The application has two local pieces:
 
 - `extension/`: a Mozilla-signed, self-distributed Firefox WebExtension that
@@ -61,7 +64,7 @@ Bring your own problem and write Python 3 in your personal
 
 ### Set up
 
-1. Restart the local host so it runs 0.1.4, and install the signed 0.1.20
+1. Restart the local host so it runs 0.1.7, and install the signed 0.1.22
    extension.
 2. Firefox does not grant a site that an update adds. Open the popup and click
    **Allow CoderPad sandbox access**.
@@ -111,9 +114,12 @@ in Focus:
 Say the phrase on its own, for example "Okay, base saved." The base problem
 stays as you pasted it. The hint rules, code and Run sync and the limits on
 correctness claims still apply. A debrief may name bugs and better approaches,
-because you asked for feedback. Stage timing and privacy depend on the model
-following its instructions. In testing it sometimes raised a discussion question
-before "Discussion".
+because you asked for feedback. The host tracks stage changes, delivered
+follow-ups, candidate-reported completion and recent discussion questions for
+the current mock. Stage commands only move forward. The interviewer must fetch
+this state at stage handoffs. Repeated requests to save the base and closely
+matching completed assignments are screened during follow-up handoffs.
+The model still interprets the brief and evaluates the answers.
 
 The brief goes only into the live interviewer's system instruction. Problem
 analysis, hint preparation, logs and saved settings do not receive it, so a hint
@@ -252,7 +258,7 @@ Build from the repository root:
 ```
 
 The script generates readable source artifacts under
-`extension/dist/leetcode_ai_interviewer-0.1.20.zip`, runs `web-ext lint`, and
+`extension/dist/leetcode_ai_interviewer-0.1.22.zip`, runs `web-ext lint`, and
 keeps the stable Gecko ID:
 
 ```text
@@ -296,14 +302,15 @@ extension.
    background.
 10. Adjust **Speaker volume** in the extension popup at any time, including while
    the interviewer is speaking.
-11. Say that you are implementing, explaining while coding, or thinking out
-    loud to enter Focus mode, or use **Enter Focus** in the popup. The
-    interviewer remains silent until a direct question or an explicit handoff.
-12. Two seconds of sustained editor activity also enters Focus. A direct
-    question allows one answer. Say "I'm done" or "ready to test" to move to
-    testing, or "resume conversation" to discuss without advancing the phase.
-    Silence alone never exits Focus. Popup changes cancel the pending reply
-    and take priority until the next utterance or a new typing burst.
+11. Five seconds of sustained typing or recognized coding narration starts
+    automatic Focus. It releases when you ask a question, finish a conversational
+    answer or hand back the floor. It also releases four seconds after typing
+    activity expires or the last coding narration, whichever is later.
+12. Say "enter focus mode" or use **Enter Focus** to stay quiet across pauses.
+    A direct question or an answer to the interviewer's question allows a reply
+    without leaving explicit Focus. Say "I'm done", "ready to test" or report
+    finished testing to hand back the floor. Say "resume conversation" to discuss
+    without advancing the phase. Popup changes cancel the pending reply.
 13. Edit code normally on either site. Debounced full-buffer updates go to the
     localhost host.
 14. Click **Stop** when finished.
@@ -313,19 +320,24 @@ the background analysis parses the statement and constraints, considers a
 baseline and competing approaches, and builds a private model-generated
 dossier. The dossier includes the intended solution, correctness and
 complexity guidance, constraint implications, interviewer checkpoints, common
-wrong turns, confidence, assumptions, and a 5–8 question hint ladder. It may be
-wrong; confidence and assumptions make uncertainty explicit. Once ready, the
-dossier becomes available to the Live interviewer through its existing tools.
-Until then, solution-specific judgments and hints are prohibited. The hint
-timer and tool gate still control whether the interviewer may use a precomputed
-hint.
+wrong turns, confidence, assumptions, and three progressively stronger hints.
+The state tool shares evaluation guidance and target complexity with Live.
+The intended solution and hint list stay on the host. All sites require an
+explicit spoken request for each hint, subject to the cooldown. Until analysis
+is ready, solution-specific judgments and hints are prohibited.
+
+Voice sessions sync the editor and can inspect its latest contents on demand.
+LeetCode and NeetCode judge results are captured only for silent practice
+logs. In a voice interview, tell the interviewer the Submit verdict. Acceptance
+and the complexity of the implementation are evaluated separately.
 
 If background analysis fails, the voice interview continues in neutral mode.
 The popup and session status report the analysis failure separately from the
 Live session status. No paid fallback is attempted, and no source list is
 created or stored.
 
-The host sends recent transcript excerpts and editor activity metadata to
+The host sends recent transcript excerpts, the outstanding question, review
+and playback status, and editor activity metadata to
 [Gemini Decision 2](https://ai.google.dev/gemini-api/docs/decisions) through the
 Decisions API for each spoken turn that needs classification.
 `GEMINI_FOCUS_MODEL` must support Decisions choice questions. This uses
@@ -342,6 +354,42 @@ bold. The window updates after each model call and makes no extra Gemini
 requests. If the call fails, the window marks the local fallback and clears
 the percentages. Turns handled entirely by local rules leave the last result
 in place.
+
+The dot in that window shows the voice interviewer's state. **Listening**
+means normal conversation, **Focused** means quiet coding mode, **Thinking**
+means the host is waiting for a decision or audio, and **Speaking** means
+the output callback is consuming interviewer audio. Thinking does not measure
+Gemini's internal reasoning time.
+
+Normal speech ends after 1,200 ms of silence or 2.5 seconds while typing.
+After 25 seconds of continuous activity an 800 ms pause ends the turn.
+Speech detection requires 4 of 6
+voiced frames, increasing to 8 of 10 while waiting for an answer. New sounds
+hold the reply until words confirm an interruption or the sound ends.
+The host temporarily pauses microphone forwarding during the
+opening greeting and a requested debrief. If a direct question or handoff
+gets no playback, the host requests at most one repeat. Explicit mode
+changes and new confirmed speech cancel pending replies.
+
+A short acknowledgment such as “Okay” leaves the current mode unchanged.
+Code inspections, performance reviews and debriefs require a fresh state lookup.
+A progress announcement keeps the review pending until the result plays.
+Missing replies get at most one automatic retry. The log records timing, voiced duration
+and typing state in `voice_activity`. A `speech_unconfirmed` event means
+the previous turn was preserved at the end of activity. A transcript can
+still arrive later. A `speech_without_transcript` event marks a new turn
+that still had no words when the classification wait ended.
+
+Each `audio_delivery` event gives cumulative PCM byte counts for its turn.
+Use the latest snapshot per turn. Generated counts audio received from Live,
+buffered counts audio admitted to the queue, and played counts audio read
+by the output callback before volume scaling. Discarded includes rejected
+audio and cleared buffers. A muted or disconnected speaker can still show
+played bytes. No raw audio is written to these events. New transcripts label
+each interviewer segment as played, partially played, not played, or playback
+unknown using its own `segment_delivery` record. A partially played segment
+shows its full generated text. Older logs without segment IDs keep their
+original transcript format.
 
 The host sends the problem, current code when requested by the model tool,
 microphone audio, private interviewer dossier, and conversation context to
@@ -397,9 +445,8 @@ After installing the Mozilla-signed XPI in release Firefox, verify one Python
 problem and one Java problem, comments and off-screen code, a language switch,
 navigation between problems on both sites, host offline/restart, default and alternate ports,
 and an intentionally incorrect then corrected extension port. Run the voice
-checks during the initial hint warmup (direct requests for an algorithm, code,
-or the answer must be redirected), after hint eligibility unlocks (exactly one
-short Socratic question when the gate permits it), interruption while model
+checks for explicit hint requests (exactly one short Socratic question when
+the gate permits it), silence without unsolicited help, interruption while model
 audio is playing, and a 25–30 minute session crossing a normal Live connection
 renewal. The interview itself has no automatic duration limit. These checks
 require the user's Gemini API key and signed XPI installation; the automated

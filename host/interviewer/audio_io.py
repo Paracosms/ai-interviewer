@@ -81,6 +81,8 @@ class PcmPlaybackBuffer:
         self.prebuffer_bytes = max(0, int(prebuffer_bytes))
         self._chunks: deque[bytes] = deque()
         self._size = 0
+        self._played = 0
+        self._discarded = 0
         self._max_size = 0
         self._underrun_count = 0
         self._playing = self.prebuffer_bytes == 0
@@ -113,6 +115,11 @@ class PcmPlaybackBuffer:
                 "underrunCount": self._underrun_count,
                 "maxBufferedMs": self._max_size * 1000 // bytes_per_sec,
             }
+
+    def delivery(self) -> tuple[int, int, int]:
+        """Atomic totals consumed by PortAudio, cleared, and still queued, in bytes."""
+        with self._lock:
+            return self._played, self._discarded, self._size
 
     def append(self, data: bytes) -> None:
         if not data:
@@ -165,6 +172,7 @@ class PcmPlaybackBuffer:
             if self._size == 0 and self._turn_complete:
                 self._turn_complete = False
                 self._playing = self.prebuffer_bytes == 0
+            self._played += len(result)
             return bytes(result)
 
     def finish_turn(self) -> None:
@@ -191,6 +199,7 @@ class PcmPlaybackBuffer:
     def clear(self) -> None:
         with self._lock:
             self._chunks.clear()
+            self._discarded += self._size
             self._size = 0
             self._playing = self.prebuffer_bytes == 0
             self._turn_complete = False

@@ -27,9 +27,10 @@ h1 {
   background: #9ca3af;
 }
 
-#status.live::before {
-  background: #34d399;
-}
+#status[data-voice="Listening"]::before { background: #34d399; }
+#status[data-voice="Thinking"]::before { background: #fbbf24; }
+#status[data-voice="Speaking"]::before { background: #38bdf8; }
+#status[data-voice="Focused"]::before { background: #c084fc; }
 
 .metadata {
   margin-top: 4px;
@@ -46,7 +47,7 @@ h1 {
 
 li {
   display: grid;
-  grid-template-columns: 78px 1fr 52px;
+  grid-template-columns: 102px 1fr 52px;
   align-items: center;
   gap: 3px 8px;
   padding: 7px 0;

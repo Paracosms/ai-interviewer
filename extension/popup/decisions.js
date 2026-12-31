@@ -36,23 +36,32 @@
 
   function showStatus(status, notice = "") {
     $("status").textContent = status;
-    $("status").classList.toggle("live", status === "Live");
+    $("status").dataset.voice = status;
     $("notice").textContent = notice;
   }
 
-  function renderSnapshot({ model, running, decision }) {
+  function renderSnapshot({ model, running, decision, voiceStatus, automaticFocus }) {
     $("model").textContent = model;
     renderDecision(decision);
     if (!running) {
       showStatus("Idle", "Start a voice interview to see classifications.");
-    } else if (!decision) {
-      showStatus("Waiting", "Waiting for the first classified turn…");
-    } else if (decision.source === "fallback") {
-      showStatus("Local fallback", "The model was unavailable. Local rules selected the intent.");
-    } else {
-      showStatus("Live", Object.keys(decision.probabilities).length
-        ? "" : "The model returned a classification without probabilities.");
+      return;
     }
+    const labels = { listening: "Listening", thinking: "Thinking", speaking: "Speaking", focused: "Focused" };
+    let notice = "";
+    if (!decision) notice = "Waiting for the first classified turn…";
+    else if (decision.source === "fallback") notice = "Local fallback selected the intent.";
+    else if (!Object.keys(decision.probabilities).length) notice = "Classification returned without probabilities.";
+    if (voiceStatus === "focused") {
+      const explanation = automaticFocus
+        ? "Automatic Focus ends after typing pauses or you ask a question."
+        : "Quiet mode is on. Say “resume conversation” to leave Focus.";
+      notice = [explanation, notice].filter(Boolean).join(" ");
+    }
+    $("status").title = voiceStatus === "thinking"
+      ? "Waiting for a decision or interviewer audio"
+      : voiceStatus === "focused" ? "Quiet coding mode" : "Voice interviewer";
+    showStatus(labels[voiceStatus] || "Unavailable", notice);
   }
 
   async function watch(after = null) {
@@ -67,7 +76,7 @@
       if (after === null) buildChart(result.criteria);
       if (result.revision !== after) renderSnapshot(result);
       if (result.running) {
-        // The host holds this request until the next decision or a timeout.
+        // The host wakes this request for voice changes and decisions.
         watch(result.revision);
         return;
       }

@@ -8,7 +8,7 @@ test("the viewer follows each revision, moves the winner and clears unavailable 
   const rows = [];
   const messages = [];
   const elements = {
-    status: { classList: { toggle() {} } }, model: {}, updated: {}, notice: {},
+    status: { dataset: {} }, model: {}, updated: {}, notice: {},
     intents: {
       replaceChildren() { rows.length = 0; },
       append(row) { rows.push(row); },
@@ -37,6 +37,8 @@ test("the viewer follows each revision, moves the winner and clears unavailable 
   async function update(revision, choice, probabilities, source = "gemini") {
     next({
       ok: true, running: true, revision, model: "test",
+      voiceStatus: ["", "listening", "thinking", "speaking", "focused", "focused"][revision],
+      automaticFocus: revision === 5,
       criteria: { self_talk: "Debugging aloud.", question: "Asking for help." },
       decision: { choice, probabilities, source, updatedAt: Date.now() },
     });
@@ -44,6 +46,7 @@ test("the viewer follows each revision, moves the winner and clears unavailable 
   }
 
   await update(1, "question", { question: 0.75, self_talk: 0.25 });
+  assert.equal(elements.status.textContent, "Listening");
   const [selfTalk, question] = rows;
   assert.equal(selfTalk.label.textContent, "Self talk");
   assert.equal(selfTalk.prompt.textContent, "Debugging aloud.");
@@ -51,13 +54,21 @@ test("the viewer follows each revision, moves the winner and clears unavailable 
   assert.equal(question.probability.textContent, "75%");
   assert.equal(question.bar.style.width, "75%");
   await update(2, "self_talk", { self_talk: 1, question: 0 });
+  assert.equal(elements.status.textContent, "Thinking");
+  assert.match(elements.status.title, /Waiting for a decision/);
   assert.equal(selfTalk["aria-current"], "true");
   assert.equal(question["aria-current"], "false");
   assert.equal(question.probability.textContent, "0%");
   await update(3, "question", {}, "fallback");
-  assert.equal(elements.status.textContent, "Local fallback");
+  assert.equal(elements.status.textContent, "Speaking");
+  assert.match(elements.notice.textContent, /Local fallback/);
+  await update(4, "question", {}, "fallback");
+  assert.equal(elements.status.textContent, "Focused");
+  assert.match(elements.notice.textContent, /resume conversation/);
+  await update(5, "question", {}, "fallback");
+  assert.match(elements.notice.textContent, /Automatic Focus/);
   assert.ok(rows.every((row) => row.probability.textContent === "—" && row.bar.style.width === "0%"));
-  assert.deepEqual(messages.map((m) => m.after), [null, 1, 2, 3]);
+  assert.deepEqual(messages.map((m) => m.after), [null, 1, 2, 3, 4, 5]);
   next({ ok: false });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(elements.status.textContent, "Offline");

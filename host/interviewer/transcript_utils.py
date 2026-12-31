@@ -96,6 +96,10 @@ def _transcript_entries(log_path: Path) -> Iterator[tuple[str, str, str]]:
         "input_transcript": "Andrew",
         "output_transcript": "Interviewer",
     }
+    # Playback can settle after a subsequent candidate transcript. Join by
+    # segment so an audible preamble cannot mask a discarded tool result.
+    entries = []
+    delivery = {}
     for line_number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
@@ -107,16 +111,26 @@ def _transcript_entries(log_path: Path) -> Iterator[tuple[str, str, str]]:
             ) from exc
         if not isinstance(record, Mapping):
             continue
-        speaker = speaker_by_event.get(record.get("event"))
-        if speaker is None:
-            continue
         payload = record.get("payload")
         if not isinstance(payload, Mapping):
+            continue
+        segment = payload.get("segment")
+        if record.get("event") == "segment_delivery" and isinstance(segment, int):
+            delivery[segment] = payload.get("status")
+            continue
+        speaker = speaker_by_event.get(record.get("event"))
+        if speaker is None:
             continue
         text = payload.get("text")
         if not isinstance(text, str) or not text.strip():
             continue
-        yield speaker, _format_record_timestamp(record.get("timestamp")), _normalise_fragment(text)
+        entries.append((speaker, record.get("timestamp"), text, segment))
+    labels = {"partial": "partially played", "unplayed": "not played", "played": "played"}
+    for speaker, timestamp, text, segment in entries:
+        if speaker == "Interviewer" and isinstance(segment, int):
+            status = labels.get(delivery.get(segment), "playback unknown")
+            speaker = f"Interviewer [{status}]"
+        yield speaker, _format_record_timestamp(timestamp), _normalise_fragment(text)
 
 
 def render_transcript(log_path: str | Path) -> str:
@@ -125,7 +139,7 @@ def render_transcript(log_path: str | Path) -> str:
     path = Path(log_path)
     turns: list[_TranscriptTurn] = []
     for speaker, timestamp, fragment in _transcript_entries(path):
-        if turns and turns[-1].speaker == speaker:
+        if turns and turns[-1].speaker == speaker and not speaker.startswith("Interviewer ["):
             turns[-1].text += fragment
         else:
             turns.append(_TranscriptTurn(speaker, timestamp, fragment))

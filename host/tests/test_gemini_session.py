@@ -98,6 +98,23 @@ def test_runtime_prompt_is_appended_to_editable_prompt(tmp_path: Path) -> None:
     assert "request_micro_hint" in instruction
 
 
+def test_voice_mock_requires_contract_specific_probes_and_stage_fair_feedback():
+    instruction = build_system_instruction(
+        prompt_path=Path(__file__).parents[1] / "interviewer_prompt.txt",
+        problem_title="Compare Versions", problem_text="Compare valid version strings.",
+        language="python3", code="", site="coderpad", interview_instructions="Ask about CI/CD.",
+    )
+    compact = " ".join(instruction.split())
+    for rule in (
+        "complete input and output contract", "int cannot convert a list",
+        "probe one missing detail", "what blocks a merge", "restore a working release",
+        "Never penalize a candidate for omitting requirements before they were introduced",
+        "mockProgress.stage is authoritative", "Before feedback or a debrief, fetch",
+        "never authorizes dictating code", "Do not reassign them",
+    ):
+        assert rule in compact
+
+
 def test_runtime_prompt_makes_interview_untimed_and_user_ended(tmp_path: Path) -> None:
     prompt_path = tmp_path / "interviewer_prompt.txt"
     prompt_path.write_text(
@@ -276,6 +293,46 @@ def decision_client(intent):
 
     response = {"answers": {"intent": {"type": "choice", "choice": intent}}}
     return SimpleNamespace(evaluate=AsyncMock(return_value=response), close=AsyncMock())
+
+
+@pytest.mark.asyncio
+async def test_greeting_and_pending_reply_resist_short_microphone_noise(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    live = GeminiLiveSession(
+        config=make_config(tmp_path), audio=AudioIO(), system_instruction="test",
+        logger=SessionJsonLogger(tmp_path / "logs"), client=object(),
+        decisions=decision_client("question"), state=make_running_state(),
+    )
+    session = AsyncMock()
+    frame = b"\x01\x00" * 320
+    monkeypatch.setattr(live._vad._vad, "is_speech", lambda *_: True)
+    live.focus.greeting()
+    live.focus.receive(b"hello!", "Welcome", True)
+    sender = asyncio.create_task(live._send_microphone(session))
+    try:
+        await live.audio.input_queue.put(frame * 10)
+        await asyncio.sleep(0.03)
+        session.send_realtime_input.assert_not_awaited()
+        assert live.audio.output_buffer.read(6) == b"hello!"
+        live.focus.observe(1)
+        live.focus.start()
+        live.focus.transcript("Can you hear me?")
+        live.focus.end()
+        await live.focus.task
+        await live.audio.input_queue.put(frame * 3)
+        await asyncio.sleep(0.03)
+        session.send_realtime_input.assert_not_awaited()
+        assert live.focus.allowed
+        await live.audio.input_queue.put(frame * 5)
+        await asyncio.sleep(0.03)
+        assert "activity_start" in session.send_realtime_input.await_args_list[0].kwargs
+        assert live.focus.speaking and live.focus.deadline
+        live.focus.transcript("Here's my next question.")
+        assert live.focus.speaking and not live.focus.deadline
+    finally:
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
 
 
 @pytest.mark.asyncio

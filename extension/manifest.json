@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LeetCode AI Interviewer",
-  "version": "0.1.20",
+  "version": "0.1.22",
   "description": "Voice interview practice on LeetCode, NeetCode or a CoderPad sandbox, or a local code and test log.",
   "browser_specific_settings": {
     "gecko": {

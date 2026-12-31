@@ -85,7 +85,7 @@ class HintGate:
         if explicit_only and not candidate_explicitly_requested_help:
             return HintDecision(
                 False,
-                "In a CoderPad sandbox, hints require an explicit request in the candidate's own words. "
+                "Hints require an explicit request in the candidate's own words. "
                 "Pauses, errors, typing and reconnections are not requests.",
             )
 

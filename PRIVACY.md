@@ -43,7 +43,8 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
   context to the configured Gemini Live model. If analysis fails, the Live
   interview continues neutrally and no paid fallback is attempted.
 - The host also sends the latest candidate utterance, up to six recent
-  transcript excerpts, interview mode and phase, typing status and time since
+  transcript excerpts, an outstanding interviewer question, pending review and
+  playback status, interview mode and phase, typing status and time since
   the last edit to the Gemini Decisions API (Gemini Decision 2 by default). These requests omit
   raw audio and editor contents. Intent, mode, latency and fallback events
   are recorded in the local session log.

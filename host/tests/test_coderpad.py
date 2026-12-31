@@ -444,8 +444,9 @@ def test_runtime_rules_are_shared_and_stricter_for_the_sandbox(tmp_path):
         assert "let the candidate propose tests before you raise any" in text
         assert "Never infer that code is correct or accepted" in text
         assert ("CODERPAD SANDBOX RULES" in text) == (site == "coderpad")
-    assert "precomputed hint ladder. The main reason" in build("leetcode")
-    assert "hint ladder stay with the host" in build("coderpad")
+        assert "hint ladder stay with the host" in text
+        assert "Never volunteer a solution strategy" in text
+        assert "Never infer a quadratic" in text
 
 
 def test_sandbox_tests_written_in_the_editor_keep_the_testing_phase():

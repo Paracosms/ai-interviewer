@@ -77,15 +77,31 @@ _HELP_DECLINED = re.compile(
 # sentence and then end it or meet a comma, so narration that mentions them stays silent.
 _STAGE_HANDOFF = re.compile(
     r"(?:(?:okay|ok|alright|all right|so|yeah|um|uh)[, ]+)*"
-    r"(?:base,?(?: is)? saved|discussion|de-?brief)(?:[, ]+(?:now|please))?(?= ?(?:,|$))"
+    r"(?P<command>base,?(?: is)? saved|(?:let's|let us) (?:uh )?base save(?: here)?|"
+    r"(?:(?:let's|let us|can we) (?:move (?:on )?to |start )(?:the )?)?de-?brief|"
+    r"(?:(?:i'm |i am )?ready for (?:your )?(?:final )?feedback)|"
+    r"(?:(?:let's|let us|can we) (?:move (?:on )?to |start )(?:the )?)?discussion)"
+    r"(?:[, ]+(?:now|please))?(?= ?(?:,|$))"
 )
 
 
-def requests_stage_handoff(text: str) -> bool:
-    """Return true when the candidate says "Base saved", "Discussion" or "Debrief"."""
+def requested_stage(text: str) -> str | None:
+    """Only an affirmative handoff can advance a private mock."""
+    normalized = " ".join(text.lower().replace("’", "'").split())
+    for part in reversed(re.split(r"[.!?;:]", normalized)):
+        match = _STAGE_HANDOFF.match(part.strip())
+        if match:
+            command = match["command"].replace("-", "")
+            if command.endswith(("debrief", "feedback")):
+                return "debrief"
+            if command.endswith("discussion"):
+                return "discussion"
+            return "followups"
+    return None
 
-    normalized = " ".join(str(text or "").lower().split())
-    return any(_STAGE_HANDOFF.match(part.strip()) for part in re.split(r"[.!?;:]", normalized))
+
+def requests_stage_handoff(text: str) -> bool:
+    return requested_stage(text) is not None
 
 
 def requests_help(text: str) -> bool:

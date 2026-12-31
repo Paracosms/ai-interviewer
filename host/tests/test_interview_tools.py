@@ -117,6 +117,7 @@ def test_hint_tool_enforces_unlock_and_cooldown() -> None:
         clock=lambda: current_time[0],
         problem_analysis=ready_analysis_context(),
     )
+    state.record_help_request(now=10)
     allowed = service.request_micro_hint(
         {"candidateExplicitlyRequestedHelp": True, "reason": "help"}
     )
@@ -124,11 +125,13 @@ def test_hint_tool_enforces_unlock_and_cooldown() -> None:
     assert allowed["hint"]["question"] == "What prior information would help at checkpoint 1?"
     assert allowed["hint"]["levelName"] == "open_probe"
     assert allowed["precomputedHintCandidates"][0] == "What prior information would help at checkpoint 1?"
-    assert allowed["problemAnalysis"]["status"] == "ready"
+    assert "problemAnalysis" not in allowed
+    assert not state.help_request_pending(now=10)
     assert state.last_hint_at == 10
     assert state.last_hint_level == 1
 
     current_time[0] = 30
+    state.record_help_request(now=30)
     cooldown = service.request_micro_hint(
         {"candidateExplicitlyRequestedHelp": True, "reason": "help"}
     )
@@ -144,7 +147,7 @@ def test_hint_tool_enforces_unlock_and_cooldown() -> None:
     assert state.last_hint_level == 2
 
 
-def test_implicit_hint_requires_code_inactivity() -> None:
+def test_inactivity_and_a_model_claim_cannot_authorize_a_hint() -> None:
     state = make_state(now=0)
     gate = HintGate(warmup_seconds=60, cooldown_seconds=30, stuck_code_seconds=20)
     current_time = [130]
@@ -172,7 +175,9 @@ def test_implicit_hint_requires_code_inactivity() -> None:
         "candidateExplicitlyRequestedHelp": False,
         "candidateUnproductivelyLooping": True,
     })
-    assert idle["allowed"] is True
+    assert idle["allowed"] is False
+    assert not service.request_micro_hint({"candidateExplicitlyRequestedHelp": True})["allowed"]
+    assert state.last_hint_level == 0
 
 
 def test_pending_analysis_blocks_hint_without_consuming_cooldown() -> None:

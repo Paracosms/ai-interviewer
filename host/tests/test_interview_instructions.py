@@ -108,7 +108,13 @@ async def test_stage_handoffs_open_focus_only_when_instructions_exist():
         state.set_interaction_mode("focus")
         state.mark_typing_activity()  # Said with a hand still on the keyboard.
         gate = gate_for("self_talk", state)
-        await speak(gate, phrase)
+        gate.start()
+        gate.transcript(phrase)
+        gate.end()
+        gate.tool_call()
+        gate.state_read(gate.turn, {"codeVersion": state.code_version, "code": state.code})
+        gate.receive(b"pcm!", "Next question.", True)
+        await gate.task
         assert not gate.focused and len(gate.audio.output_buffer) == 4, phrase
         assert state.interview_phase != "testing" and not state.help_request_pending()
         gate.decisions.evaluate.assert_not_called()
@@ -122,16 +128,21 @@ async def test_stage_handoffs_open_focus_only_when_instructions_exist():
 
 
 @pytest.mark.asyncio
-async def test_speech_after_a_tool_call_plays_only_for_permitted_briefed_replies():
-    for briefed, intent, plays in ((True, "question", True), (False, "question", False),
+async def test_lookup_finishes_permitted_reviews_even_without_a_private_brief():
+    for briefed, intent, plays in ((True, "question", True), (False, "question", True),
                                    (True, "self_talk", False)):
         state = sandbox_state()
         state.interview_instructions = BRIEF if briefed else ""
         state.set_interaction_mode("focus")
         gate = gate_for(intent, state)
-        await speak(gate, "Could you look at my code?")  # The turn ends before the tool call.
-        gate.audio.clear_output()
+        gate.start()
+        gate.transcript("Could you look at my code?")
+        gate.end()
+        gate.receive(b"wait", "Let me check.", True)
+        await gate.task
+        assert bool(gate.audio.output_buffer.read(4)) is plays
         gate.tool_call()
+        gate.state_read(gate.turn, {"codeVersion": state.code_version, "code": state.code})
         gate.receive(b"more", "Here is what I see.", True)
         assert bool(len(gate.audio.output_buffer)) is plays, (briefed, intent)
         gate.audio.clear_output()
@@ -195,6 +206,11 @@ def spoken(text):
         output_transcription=types.Transcription(text=text), turn_complete=True))
 
 
+def lookup():
+    return types.LiveServerMessage(tool_call=types.LiveServerToolCall(
+        function_calls=[types.FunctionCall(id="0", name="get_current_interview_state", args={})]))
+
+
 async def until(condition):
     async with asyncio.timeout(5):
         while not condition():
@@ -230,7 +246,9 @@ async def test_a_mock_reaches_follow_up_discussion_and_debrief(tmp_path, monkeyp
         await until(connection.inbox.empty)
         if live.focus.task:
             await live.focus.task
-        return len(live.audio.output_buffer) > 0
+        played = live.audio.output_buffer.read(1000)
+        live.focus.observe(asyncio.get_running_loop().time())
+        return bool(played)
 
     async def post(path, **body):
         response = await client.post(path, json={"protocolVersion": 1, **body})
@@ -276,25 +294,23 @@ async def test_a_mock_reaches_follow_up_discussion_and_debrief(tmp_path, monkeyp
         manager.state.typing_active_until = 0.0  # The keyboard has gone quiet.
         # Still focused after reconnecting, so only a handoff opens the follow-up.
         assert manager.state.interaction_mode is InteractionMode.FOCUS
-        assert await plays(heard("Base saved."), spoken("Now the numbers arrive one at a time."))
+        assert await plays(heard("Base saved."), lookup(), spoken("Now the numbers arrive one at a time."))
+        assert manager.state.progress.assignments == ["Now the numbers arrive one at a time."]
         assert manager.state.interaction_mode is InteractionMode.CONVERSATION
         assert not await plays(heard("Let me code this."), spoken("Sure."))
         assert not await plays(spoken("Have you thought about a heap?"))
-        assert await plays(heard("Discussion."), spoken("How would several threads share it?"))
+        assert await plays(heard("Discussion."), lookup(), spoken("How would several threads share it?"))
         assert await plays(heard("I would add a lock."), spoken("What would that cost?"))
-        assert await plays(heard("Debrief."), spoken("You explained your plan clearly."))
-
-        # The model may pause to read the code first. What follows still plays.
-        gemini.connections[-1].inbox.put_nowait(types.LiveServerMessage(tool_call=types.LiveServerToolCall(
-            function_calls=[types.FunctionCall(id="0", name="get_current_interview_state", args={})])))
-        assert await plays(spoken("Your lookup reads well."))
+        assert await plays(heard("Debrief."), spoken("Let me check your code."))
+        assert await plays(lookup(), spoken("Your lookup reads well."))
+        assert not await plays(spoken("Unrequested second answer."))
 
         # The model cannot unlock a hint by claiming the candidate asked.
         connection = gemini.connections[-1]
         connection.inbox.put_nowait(types.LiveServerMessage(tool_call=types.LiveServerToolCall(
             function_calls=[types.FunctionCall(
                 id="1", name="request_micro_hint", args={"candidateExplicitlyRequestedHelp": True})])))
-        await until(lambda: len(connection.tool_responses) == 2)
+        await until(lambda: len(connection.tool_responses) == 4)
         assert connection.tool_responses[-1].response["output"]["allowed"] is False
 
         await post("/session/stop")

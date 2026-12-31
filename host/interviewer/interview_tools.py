@@ -22,8 +22,8 @@ def build_interview_tools() -> list[types.Tool]:
         description=(
             "Return the latest authoritative problem, language, complete code buffer, "
             "code version, elapsed time, hint status, and background problem-analysis status. "
-            "Once analysis is ready, this also returns the private solution dossier "
-            "and hint ladder. In a CoderPad sandbox it returns recent Run records with their "
+            "Once analysis is ready, this includes private evaluation guidance and target "
+            "complexity. In a CoderPad sandbox it returns recent Run records with their "
             "console output. Call before code-specific, run-specific or solution-specific "
             "discussion."
         ),
@@ -39,7 +39,7 @@ def build_interview_tools() -> list[types.Tool]:
             "Ask the application whether one constrained Socratic question may be used. "
             "The application, not the model, decides eligibility and advances the authoritative "
             "hint escalation level. The application returns the single exact hint object to ask. "
-            "You must report observed candidate looping and whether the candidate explicitly asked."
+            "Only call this after the candidate explicitly asks for help."
         ),
         parameters_json_schema={
             "type": "object",
@@ -52,15 +52,10 @@ def build_interview_tools() -> list[types.Tool]:
                     "type": "boolean",
                     "description": "Whether the candidate explicitly asked for help.",
                 },
-                "candidateUnproductivelyLooping": {
-                    "type": "boolean",
-                    "description": "Whether the candidate is repeating unviable ideas or stuck in a reasoning loop.",
-                },
             },
             "required": [
                 "reason",
                 "candidateExplicitlyRequestedHelp",
-                "candidateUnproductivelyLooping",
             ],
             "additionalProperties": False,
         },
@@ -98,11 +93,21 @@ class InterviewToolService:
             "interactionMode": self.state.interaction_mode.value,
             "interviewPhase": self.state.current_interview_phase(now=now),
             "codeSyncStatus": self.state.code_sync_status,
+            "hintPolicy": "explicit_request_only",
         }
         if self.problem_analysis is not None:
             result["problemAnalysis"] = self.problem_analysis.tool_payload()
+            dossier = result["problemAnalysis"].get("problemDossier")
+            if dossier:
+                dossier.pop("hint_ladder", None)
+                solution = dossier.pop("intended_solution", {})
+                dossier["target_complexity"] = {
+                    key: solution.get(key) for key in ("time_complexity", "space_complexity")
+                }
         if self.state.strict_assistance:
             self._add_sandbox_view(result)
+            if self.state.interview_instructions:
+                result["mockProgress"] = self.state.progress.snapshot()
         return result
 
     def _add_sandbox_view(self, result: dict[str, Any]) -> None:
@@ -110,20 +115,12 @@ class InterviewToolService:
 
         del result["secondsSinceCodeChange"]  # A pause is not a reason to help.
         result["site"] = "coderpad"
-        result["hintPolicy"] = "explicit_request_only"
         result["syncNote"] = self.state.sync_note
         latest = self.state.run_log.latest
         result["runs"] = [
             self._run_view(run, include_code=run is latest)
             for run in self.state.run_log.records[-3:]
         ]
-        dossier = result.get("problemAnalysis", {}).get("problemDossier")
-        if dossier:
-            dossier.pop("hint_ladder", None)
-            solution = dossier.pop("intended_solution", {})
-            dossier["target_complexity"] = {
-                key: solution.get(key) for key in ("time_complexity", "space_complexity")
-            }
 
     def _run_view(self, run: RunRecord, *, include_code: bool) -> dict[str, Any]:
         view: dict[str, Any] = {"run": run.number, "editorRevision": run.revision, "status": run.status}
@@ -158,21 +155,17 @@ class InterviewToolService:
 
         now = self.clock()
         explicit = args.get("candidateExplicitlyRequestedHelp") is True
-        looping = args.get("candidateUnproductivelyLooping") is True
-        strict = self.state.strict_assistance
-        if strict:
-            # The model's own report is not enough. The host must have heard the request.
-            explicit = explicit and self.state.help_request_pending(now=now)
+        # Require the transcript as independent evidence on all three sites.
+        explicit = explicit and self.state.help_request_pending(now=now)
         decision = self.hint_gate.evaluate(
             session_running=self.state.status == InterviewStatus.RUNNING,
             elapsed_seconds=self.state.elapsed_seconds(now=now),
             last_hint_at=self.state.last_hint_at,
             seconds_since_code_change=self.state.seconds_since_code_change(now=now),
             candidate_explicitly_requested_help=explicit,
-            candidate_unproductively_looping=looping,
             current_phase=self.state.current_interview_phase(now=now),
             last_hint_level=self.state.last_hint_level,
-            explicit_only=strict,
+            explicit_only=True,
             now=now,
         )
         if decision.allowed:
@@ -182,8 +175,6 @@ class InterviewToolService:
         result = decision.as_dict()
         analysis = self.problem_analysis.analysis if self.problem_analysis is not None else None
         if decision.allowed and analysis is not None:
-            if not strict:
-                result["problemAnalysis"] = self.problem_analysis.tool_payload()
             ladder = analysis.dossier.hint_ladder
             index = min(max(0, self.state.last_hint_level - 1), len(ladder) - 1)
             hint_obj = ladder[index]

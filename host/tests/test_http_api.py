@@ -72,7 +72,7 @@ async def test_health_and_status_endpoints(tmp_path):
         assert await health.json() == {
             "ok": True,
             "protocolVersion": 1,
-            "hostVersion": "0.1.4",
+            "hostVersion": "0.1.7",
             "sessionStatus": "stopped",
             "port": 8765,
         }
@@ -115,9 +115,21 @@ async def test_decisions_follow_completed_calls_and_clear_when_stopped(tmp_path)
         assert (await (await client.get("/session/decisions")).json()) == update
 
         pending = asyncio.create_task(follow(update["revision"]))
+        await asyncio.sleep(0.02)
+        state.set_voice_status("speaking")
+        update = await asyncio.wait_for(pending, timeout=1)
+        assert update["voiceStatus"] == "speaking" and update["decision"] == decision
+
+        state.set_interaction_mode("focus", automatic=True)
+        state.set_voice_status("focused")
+        update = await follow(update["revision"])
+        assert update["automaticFocus"] is True
+
+        pending = asyncio.create_task(follow(update["revision"]))
         await client.post("/session/stop", json={})
         stopped = await asyncio.wait_for(pending, timeout=1)
         assert not stopped["running"] and stopped["decision"] is None
+        assert stopped["voiceStatus"] is None
         assert state.latest_decision is None
 
 

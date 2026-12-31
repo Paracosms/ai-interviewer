@@ -360,10 +360,9 @@ async def test_http_manager_lifecycle_updates_authoritative_state(tmp_path, monk
             "get_current_interview_state", {}
         )
         assert tool_state["problemAnalysis"]["status"] == "ready"
-        assert (
-            tool_state["problemAnalysis"]["problemDossier"]["intended_solution"]["algorithm"]
-            == "single-pass hash map"
-        )
+        dossier = tool_state["problemAnalysis"]["problemDossier"]
+        assert "intended_solution" not in dossier and "hint_ladder" not in dossier
+        assert dossier["target_complexity"] == {"time_complexity": "O(n)", "space_complexity": "O(n)"}
         assert set(tool_state["problemAnalysis"]) == {"status", "problemDossier"}
         assert state.problem_analysis_status == "ready"
 

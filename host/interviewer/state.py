@@ -21,6 +21,66 @@ _SITES = {"leetcode.com": "leetcode", "neetcode.io": "neetcode", "app.coderpad.i
 
 # How long a spoken request for help stays usable by the hint tool.
 HELP_REQUEST_SECONDS = 30.0
+AUTO_FOCUS_SECONDS = 5.0
+
+
+@dataclass(slots=True)
+class MockProgress:
+    """Live-only evidence, kept separate from the base problem and hint phase."""
+
+    stage: str = "base"
+    base_saved: bool = False
+    assignments: list[str] = field(default_factory=list)
+    completed: int = 0
+    discussion_questions: list[str] = field(default_factory=list)
+
+    def advance(self, stage: str) -> None:
+        stages = ("base", "followups", "discussion", "debrief")
+        if stage == "followups":
+            self.base_saved = True
+        if stages.index(stage) > stages.index(self.stage):
+            self.stage = stage
+
+    def repeats_task(self, text: str) -> bool:
+        """Catch a base reset or a near-verbatim reassignment at a handoff."""
+        if self.stage != "followups":
+            return False
+        if self.base_saved and re.search(
+            r"\b(?:let me know|tell me|confirm|please save|say)\b[^.?!]*\bbase\b[^.?!]*\bsaved?\b",
+            text, re.I,
+        ):
+            return True
+        words = set(re.findall(r"\w{4,}", text.casefold()))
+        for previous in self.assignments[:self.completed]:
+            if text.casefold() == previous.casefold():
+                return True
+            original = set(re.findall(r"\w{4,}", previous.casefold()))
+            # Sørensen–Dice overlap tolerates a shorter restatement of the
+            # same task while keeping short, generic prompts out of the match.
+            common = len(words & original)
+            if common >= 6 and 2 * common >= 0.75 * (len(words) + len(original)):
+                return True
+        return False
+
+    def delivered(self, text: str, *, handoff: bool) -> None:
+        """Remember spoken requirements only once the candidate received them."""
+        if self.stage == "discussion" and "?" in text:
+            self.discussion_questions.append(text[-500:])
+            del self.discussion_questions[:-8]
+        if self.stage != "followups" or self.completed < len(self.assignments):
+            return
+        if not handoff or not text or re.fullmatch(r"(?:got it|ok(?:ay)?|understood)[.! ]*", text, re.I):
+            return
+        if text[:1200] not in self.assignments:
+            self.assignments.append(text[:1200])
+
+    def snapshot(self) -> dict[str, object]:
+        return {
+            "stage": self.stage, "baseSaved": self.base_saved,
+            "followUpRequirements": list(self.assignments),
+            "candidateReportedComplete": self.completed,
+            "discussionQuestions": self.discussion_questions[-8:],
+        }
 
 
 def problem_identity(url: str) -> tuple[str, str] | None:
@@ -84,6 +144,7 @@ class InterviewState:
     typing_started: float | None = None
     ignore_typing_burst: bool = False
     code_sync_status: str = "connected"
+    voice_status: str = "listening"
     latest_decision: dict[str, object] | None = None
     decision_revision: int = 0
     decision_changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
@@ -93,6 +154,8 @@ class InterviewState:
     run_log: RunLog = field(default_factory=RunLog)
     # The private brief for one CoderPad mock. Never logged or published.
     interview_instructions: str = field(default="", repr=False)
+    progress: MockProgress = field(default_factory=MockProgress, repr=False)
+    automatic_focus: bool = False
 
     @property
     def site(self) -> str | None:
@@ -101,7 +164,7 @@ class InterviewState:
 
     @property
     def strict_assistance(self) -> bool:
-        """CoderPad mocks allow help only when the candidate asks for it."""
+        """CoderPad also suppresses discussion while typing and has no judge."""
         return self.site == "coderpad"
 
     def record_help_request(self, now: float | None = None) -> None:
@@ -121,6 +184,11 @@ class InterviewState:
         self.sync_note = (reason or None) if paused else None
         if paused and left:
             self.run_log.abandon("The sandbox tab left before this run reported a result.")
+
+    def set_voice_status(self, status: str) -> None:
+        if status != self.voice_status:
+            self.voice_status = status
+            self.publish_decision(self.latest_decision)
 
     def publish_decision(self, decision: dict[str, object] | None) -> None:
         """Wake current viewers, including when clearing a finished session."""
@@ -144,7 +212,7 @@ class InterviewState:
             self.typing_started = timestamp
             self.ignore_typing_burst = False
         self.typing_active_until = timestamp + 1.5
-        return not self.ignore_typing_burst and timestamp - self.typing_started >= 2.0
+        return not self.ignore_typing_burst and timestamp - self.typing_started >= AUTO_FOCUS_SECONDS
 
     def candidate_is_typing(self, now: float | None = None) -> bool:
         timestamp = time.monotonic() if now is None else float(now)
@@ -177,6 +245,7 @@ class InterviewState:
 
         timestamp = time.monotonic() if now is None else float(now)
         self.status = InterviewStatus.STARTING
+        self.voice_status = "thinking"
         self.publish_decision(None)
         self.started_at_monotonic = timestamp
         self.problem_url = page_url
@@ -203,6 +272,8 @@ class InterviewState:
         self.help_requested_at = None
         self.run_log = RunLog()
         self.interview_instructions = interview_instructions
+        self.progress = MockProgress()
+        self.automatic_focus = False
 
     def mark_running(self, *, gemini_connected: bool = True) -> None:
         if self.status not in {InterviewStatus.STARTING, InterviewStatus.RECONNECTING}:
@@ -219,6 +290,7 @@ class InterviewState:
                 f"Cannot reconnect an interview in {self.status.value} state."
             )
         self.status = InterviewStatus.RECONNECTING
+        self.set_voice_status("thinking")
         self.gemini_connected = False
 
     def mark_stopping(self) -> None:
@@ -233,6 +305,7 @@ class InterviewState:
         self.gemini_connected = False
         self.last_error = message
         self.interview_instructions = ""
+        self.progress = MockProgress()
 
     def mark_problem_analysis_ready(self) -> None:
         self.problem_analysis_status = "ready"
@@ -300,7 +373,7 @@ class InterviewState:
             self.code_sync_status = "connected"
         return CodeUpdateResult.RESYNCHRONIZED if source_changed else CodeUpdateResult.APPLIED
 
-    def set_interaction_mode(self, mode: str | InteractionMode) -> InteractionMode:
+    def set_interaction_mode(self, mode: str | InteractionMode, *, automatic: bool = False) -> InteractionMode:
         if not self.is_active:
             raise StateError("No interview is currently running.")
         try:
@@ -308,6 +381,10 @@ class InterviewState:
         except ValueError as exc:
             raise StateError("Interaction mode must be conversation or focus.") from exc
         self.interaction_mode = resolved
+        was_automatic = self.automatic_focus
+        self.automatic_focus = automatic and resolved is InteractionMode.FOCUS
+        if was_automatic != self.automatic_focus and self.voice_status == "focused":
+            self.publish_decision(self.latest_decision)
         return resolved
 
     def stop(self, *, error: str | None = None) -> None:
@@ -340,6 +417,8 @@ class InterviewState:
         self.help_requested_at = None
         self.run_log = RunLog()
         self.interview_instructions = ""
+        self.progress = MockProgress()
+        self.automatic_focus = False
 
     def elapsed_seconds(self, *, now: float | None = None) -> float:
         if self.started_at_monotonic is None:

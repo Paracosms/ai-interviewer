@@ -325,7 +325,7 @@ async def session_decisions(request: web.Request) -> web.Response:
     runtime = _runtime(request)
     state = runtime.state
     # Send the first snapshot immediately. Subsequent requests wait for a
-    # completed classifier call, even if the winning intent hasn't changed.
+    # new classification or a change in voice activity.
     if (state.is_active and state.status != InterviewStatus.STOPPING
             and request.query.get("after") == str(state.decision_revision)):
         try:
@@ -336,6 +336,8 @@ async def session_decisions(request: web.Request) -> web.Response:
     running = state.is_active and state.status != InterviewStatus.STOPPING
     return _json_response({
         "ok": True, "running": running, "model": runtime.config.focus_model,
+        "voiceStatus": state.voice_status if running else None,
+        "automaticFocus": state.automatic_focus if running else False,
         "criteria": INTENT["criteria"], "revision": state.decision_revision,
         "decision": state.latest_decision if running else None,
     })
