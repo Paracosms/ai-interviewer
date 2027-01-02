@@ -95,6 +95,8 @@ class InterviewToolService:
             "codeSyncStatus": self.state.code_sync_status,
             "hintPolicy": "explicit_request_only",
         }
+        if self.state.clarifying:
+            result["clarification"] = "One requirement at a time. Wait for confirmation before advancing."
         if self.problem_analysis is not None:
             result["problemAnalysis"] = self.problem_analysis.tool_payload()
             dossier = result["problemAnalysis"].get("problemDossier")

@@ -2,6 +2,8 @@
 
 import json
 import time
+import wave
+from pathlib import Path
 
 import pytest
 
@@ -169,7 +171,11 @@ async def test_stale_and_missing_state_cannot_authorize_a_debrief():
     gate.request_reply.assert_awaited_once()
     gate.state_read(gate.turn, view)
     gate.receive(b"oops", "Unsupported claim.", True)
-    assert not drain(gate)
+    # Only the local failure notice may play. Never the unverified debrief.
+    with wave.open(str(Path(__file__).parents[1] / "interviewer/review_unavailable.wav")) as notice:
+        assert (notice.getnchannels(), notice.getframerate(), notice.getsampwidth()) == (1, 24000, 2)
+        assert drain(gate) == notice.readframes(notice.getnframes())
+    assert gate.state.review_status == "unavailable"
     assert not gate.protected
 
 

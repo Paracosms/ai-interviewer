@@ -67,7 +67,10 @@
     activeListenedModel = model;
     if (model && typeof model.onDidChangeContent === "function") {
       try {
-        activeContentListener = model.onDidChangeContent(() => {
+        activeContentListener = model.onDidChangeContent((change) => {
+          // Timestamp edits before a synchronous Run, independent of the voice
+          // throttle. Ignore whole-model resets when the site loads code.
+          if (!change?.isFlush) window.dispatchEvent(new Event("ai-interviewer-editor-change"));
           publishTypingActivity();
           scheduleActiveModelSnapshot();
         });

@@ -31,6 +31,10 @@ h1 {
 #status[data-voice="Thinking"]::before { background: #fbbf24; }
 #status[data-voice="Speaking"]::before { background: #38bdf8; }
 #status[data-voice="Focused"]::before { background: #c084fc; }
+#status[data-voice="Reading code"]::before,
+#status[data-voice="Generating feedback"]::before { background: #38bdf8; }
+#status[data-voice="Retrying"]::before { background: #fbbf24; }
+#status[data-voice="Review unavailable"]::before { background: #fb7185; }
 
 .metadata {
   margin-top: 4px;

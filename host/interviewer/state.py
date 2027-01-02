@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import re
 import secrets
 import time
+import tokenize
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -22,6 +24,46 @@ _SITES = {"leetcode.com": "leetcode", "neetcode.io": "neetcode", "app.coderpad.i
 # How long a spoken request for help stays usable by the hint tool.
 HELP_REQUEST_SECONDS = 30.0
 AUTO_FOCUS_SECONDS = 5.0
+
+
+def _python_lines(source: str) -> list[str]:
+    """Compare logical statements, ignoring comments even after executable code."""
+    lines = []
+    parts = []
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            if token.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                if parts:
+                    lines.append(" ".join(parts))
+                    parts.clear()
+            elif token.type not in (tokenize.COMMENT, tokenize.NL, tokenize.INDENT, tokenize.DEDENT):
+                parts.append(token.string)
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        # Incomplete statements are normal between keystrokes.
+        pass
+    if parts:
+        lines.append(" ".join(parts))
+    return lines
+
+
+_EXAMPLE = re.compile(
+    r"^(?:assert\b|(?:examples?|samples?|inputs?|outputs?|expected|test_?cases?)\w* ="
+    r"|(?:print|test_\w+) \(|(?:\[|\(|\{|['\"])|(?:\w+ )?\w+ \(.*\) (?:==|->))", re.I,
+)
+
+
+def implementation_edit(before: str, after: str, language: str) -> bool:
+    if not language.lower().startswith("python"):
+        return before.strip() != after.strip()
+    old, new = _python_lines(before), _python_lines(after)
+    # Unchanged code surrounding notes isn't evidence of implementation.
+    while old and new and old[-1] == new[-1]:
+        old.pop()
+        new.pop()
+    start = 0
+    while start < min(len(old), len(new)) and old[start] == new[start]:
+        start += 1
+    return any(not _EXAMPLE.match(line) for line in new[start:])
 
 
 @dataclass(slots=True)
@@ -156,6 +198,10 @@ class InterviewState:
     interview_instructions: str = field(default="", repr=False)
     progress: MockProgress = field(default_factory=MockProgress, repr=False)
     automatic_focus: bool = False
+    auto_focus_enabled: bool = True
+    editing_code: bool | None = None  # Unknown until the first changed snapshot.
+    clarifying: bool = False
+    review_status: str | None = None
 
     @property
     def site(self) -> str | None:
@@ -164,7 +210,7 @@ class InterviewState:
 
     @property
     def strict_assistance(self) -> bool:
-        """CoderPad also suppresses discussion while typing and has no judge."""
+        """CoderPad uses stricter assistance rules and has no judge."""
         return self.site == "coderpad"
 
     def record_help_request(self, now: float | None = None) -> None:
@@ -189,6 +235,17 @@ class InterviewState:
         if status != self.voice_status:
             self.voice_status = status
             self.publish_decision(self.latest_decision)
+
+    def set_review_status(self, status: str | None) -> None:
+        if self.review_status != status:
+            self.review_status = status
+            self.publish_decision(self.latest_decision)
+
+    def set_auto_focus(self, enabled: bool) -> None:
+        self.auto_focus_enabled = enabled
+        if not enabled and self.automatic_focus:
+            self.set_interaction_mode("conversation")
+        self.typing_started = None
 
     def publish_decision(self, decision: dict[str, object] | None) -> None:
         """Wake current viewers, including when clearing a finished session."""
@@ -236,6 +293,7 @@ class InterviewState:
         code_version: int,
         code_source_id: str | None = None,
         interview_instructions: str = "",
+        auto_focus_enabled: bool = True,
         now: float | None = None,
     ) -> None:
         if self.is_active:
@@ -274,6 +332,10 @@ class InterviewState:
         self.interview_instructions = interview_instructions
         self.progress = MockProgress()
         self.automatic_focus = False
+        self.auto_focus_enabled = auto_focus_enabled
+        self.clarifying = False
+        self.editing_code = None
+        self.review_status = None
 
     def mark_running(self, *, gemini_connected: bool = True) -> None:
         if self.status not in {InterviewStatus.STARTING, InterviewStatus.RECONNECTING}:
@@ -360,6 +422,13 @@ class InterviewState:
             return CodeUpdateResult.IGNORED_DUPLICATE
 
         code_changed = code != self.code
+        if code_changed:
+            coding = implementation_edit(self.code or "", code, language)
+            if self.editing_code != coding:
+                self.typing_started = None
+            self.editing_code = coding
+            if not coding and self.automatic_focus:
+                self.set_interaction_mode("conversation")
         self.language = language
         self.code = code
         self.code_version = code_version
@@ -368,7 +437,9 @@ class InterviewState:
         if code_changed:
             self.last_code_change_at = timestamp
             # Sandbox tests are written in the editor, so edits don't leave testing.
-            if not (self.strict_assistance and self.interview_phase == "testing"):
+            if ((self.editing_code or (self.interview_phase == "testing" and not self.strict_assistance))
+                    and not self.clarifying
+                    and not (self.strict_assistance and self.interview_phase == "testing")):
                 self.interview_phase = "implementation"
             self.code_sync_status = "connected"
         return CodeUpdateResult.RESYNCHRONIZED if source_changed else CodeUpdateResult.APPLIED
@@ -419,6 +490,10 @@ class InterviewState:
         self.interview_instructions = ""
         self.progress = MockProgress()
         self.automatic_focus = False
+        self.auto_focus_enabled = True
+        self.clarifying = False
+        self.editing_code = None
+        self.review_status = None
 
     def elapsed_seconds(self, *, now: float | None = None) -> float:
         if self.started_at_monotonic is None:
@@ -476,6 +551,9 @@ class InterviewState:
             "problemAnalysisStatus": self.problem_analysis_status,
             "problemAnalysisError": self.problem_analysis_error,
             "interactionMode": self.interaction_mode.value,
+            "autoFocusEnabled": self.auto_focus_enabled,
+            "reviewStatus": self.review_status,
+            "clarifying": self.clarifying,
             "interviewPhase": self.current_interview_phase(now=timestamp),
             "codeSyncStatus": self.code_sync_status,
         }

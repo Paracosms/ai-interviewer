@@ -15,6 +15,7 @@
     decisions: $("show-decisions"),
     autoLaunch: $("auto-launch"),
     autoLog: $("auto-log"),
+    autoFocus: $("auto-focus"),
     folder: $("host-folder"),
     browse: $("browse-host"),
     launcherMessage: $("launcher-message"),
@@ -156,12 +157,14 @@
     elements.instructionsInput.disabled = active;
     const status = log
       ? log.error || `Logging ${log.title} · ${log.count} attempt${log.count === 1 ? "" : "s"}${log.pending ? " · Waiting for result" : ""}`
-      : phase || (starting ? "Checking server…" : "");
+      : phase || (starting ? "Checking server…" : hostStatus.reviewStatus === "unavailable"
+        ? "Review unavailable. Say “try again” to repeat the request." : "");
     if (elements.logStatus.textContent !== status) showMessage(elements.logStatus, status);
     elements.browse.disabled = busy || browsing || active;
     elements.decisions.disabled = !ready || changingLog || Boolean(log);
     elements.autoLaunch.disabled = busy || Boolean(log);
     elements.autoLog.disabled = busy;
+    elements.autoFocus.disabled = busy || Boolean(log);
     elements.port.disabled = Boolean(log);
     elements.savePort.disabled = busy || active;
     elements.stop.disabled = changingLog || (!log && !hostStatus.running && hostStatus.status !== "starting" && hostStatus.status !== "reconnecting");
@@ -334,6 +337,7 @@
     browsing = Boolean(state.browsing);
     elements.autoLaunch.checked = state.autoLaunch;
     elements.autoLog.checked = state.autoLog;
+    elements.autoFocus.checked = state.autoFocusEnabled !== false;
     if (state.location) showLocation(state.location);
     if (!log && state.startError && state.startError !== lastStartError) {
       showMessage(elements.actionMessage, state.startError);
@@ -454,6 +458,17 @@
   elements.autoLog.addEventListener("change", () => browser.runtime.sendMessage({
     type: "SAVE_AUTO_LOG", enabled: elements.autoLog.checked,
   }));
+  elements.autoFocus.addEventListener("change", async () => {
+    const enabled = elements.autoFocus.checked;
+    const result = await browser.runtime.sendMessage({
+      type: "SAVE_AUTO_FOCUS", enabled, running: Boolean(hostStatus.running),
+    });
+    if (!result?.ok) {
+      elements.autoFocus.checked = !enabled;
+      showMessage(elements.actionMessage, result?.error || "Could not update Automatic Focus.");
+    }
+    await refreshStatus({ clearActionMessage: false });
+  });
   elements.savePort.addEventListener("click", () => savePort());
   elements.volume.addEventListener("focus", () => { volumeEditing = true; });
   elements.volume.addEventListener("blur", () => { volumeEditing = false; });

@@ -216,6 +216,28 @@ function launcherFixture(online = false, overrides = {}) {
   return { ...background, events };
 }
 
+test("Automatic Focus persists and reaches the active host and next session", async () => {
+  const bodies = [];
+  const { listener, browser, storage } = loadBackground(async (url, options) => {
+    if (options.body) bodies.push(JSON.parse(options.body));
+    return { ok: true, status: 200, async json() {
+      return { ok: true, protocolVersion: 1, hostVersion: "0.1.8", port: 8765, sessionStatus: "stopped" };
+    } };
+  });
+  browser.tabs.sendMessage = async () => ({ pageState: { ...start.payload, detected: true, code: "x" } });
+  assert.equal((await listener({ type: "GET_LAUNCH_STATE" })).autoFocusEnabled, true);
+  const change = { type: "SAVE_AUTO_FOCUS", enabled: false, running: true };
+  assert.equal((await listener(change, { url: start.payload.pageUrl })).ok, false);
+  assert.equal((await listener(change)).ok, true);
+  assert.deepEqual(bodies[0], { protocolVersion: 1, autoFocusEnabled: false });
+  assert.equal(storage.autoFocusEnabled, false);
+  assert.equal((await listener(start)).ok, true);
+  assert.equal(bodies[1].autoFocusEnabled, false);
+  const old = launcherFixture(true, { hostVersion: "0.1.7" });
+  old.storage.autoFocusEnabled = false;
+  assert.equal((await old.listener(start)).ok, false);
+});
+
 test("cold start launches once, verifies health, refreshes code and resumes sync", async () => {
   const { listener, events } = launcherFixture();
   const pending = listener(start);
@@ -343,12 +365,49 @@ for (const id of [7, 8]) {
     assert.doesNotMatch(reports[0].report, /def merge/);
     assert.equal((await listener(wrong, tab)).ok, false);
     await listener({ ...second.binding, type: "LOG_RESULT", id: submit.id, result: "Accepted", accepted: true }, next);
+    assert.equal(reports.length, 1);
+    assert.equal((await listener({ type: "GET_LOG_STATUS" })).log, null);
+
+    const retry = await listener(submit, next);
+    await listener({ ...retry.binding, type: "LOG_RESULT", id: submit.id, result: "Wrong Answer" }, next);
+    await listener({ ...submit, ...retry.binding, id: "retry" }, next);
+    await listener({ ...retry.binding, type: "LOG_RESULT", id: "retry", result: "Accepted", accepted: true }, next);
     assert.equal(reports.length, 2);
     assert.match(reports[1].filename, /^Practice-merge-intervals-/);
-    assert.match(reports[1].report, /^Merge Intervals\n[\s\S]*1\. Submission[^\n]*\nAccepted[\s\S]*def merge/);
+    assert.match(reports[1].report, /^Merge Intervals\n[\s\S]*1\. Submission[^\n]*\nWrong Answer[\s\S]*def merge[\s\S]*2\. Submission[^\n]*\nAccepted/);
     assert.doesNotMatch(reports[1].report, /canAttendMeetings/);
   });
 }
+
+test("Auto log backdates only the start and discards a passing cleanup submission", async () => {
+  const { listener, browser, storage, tab, messages } = practiceFixture({}, async () => { throw new Error("offline"); });
+  storage.autoLog = true;
+  const reports = [];
+  browser.runtime.sendNativeMessage = async (_, request) => {
+    reports.push(request);
+    return { ok: true, filename: request.filename };
+  };
+  const firstEditAt = Date.parse("2026-12-01T12:00:00Z");
+  const { binding } = await listener({ ...openingRun, firstEditAt }, tab);
+  assert.equal(binding.started, firstEditAt);
+  const submit = { ...openingRun, action: "Submission", id: "pass" };
+  const accepted = { type: "LOG_RESULT", id: "pass", result: "Accepted", accepted: true };
+  await listener({ ...submit, ...binding }, tab);
+  await listener({ ...accepted, ...binding }, tab);
+  assert.match(reports[0].report, /Started  2026-12-01T12:00:00.000Z/);
+  assert.doesNotMatch(reports[0].report, /1\. Run.*2026-12-01T12:00:00.000Z/);
+  const cleanup = await listener({ ...submit, firstEditAt: Date.now() - 1000 }, tab);
+  await listener({ ...accepted, ...cleanup.binding }, tab);
+  assert.equal(reports.length, 1);
+  assert.equal(messages.at(-1).log, null);
+  assert.equal((await listener({ type: "GET_LOG_STATUS" })).log, null);
+
+  await listener({ type: "START_LOG", tabId: 7 });
+  const manual = messages.at(-1).log;
+  await listener({ ...submit, ...manual }, tab);
+  await listener({ ...accepted, ...manual }, tab);
+  assert.equal(reports.length, 2);
+});
 
 test("switching requires a verified page, enabled Auto log and a successful save", async () => {
   const { listener, browser, storage, tab, run, submit, reports, navigate } = problemSwitchFixture();

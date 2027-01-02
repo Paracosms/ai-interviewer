@@ -10,8 +10,8 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
   It watches the page's own execution connection without sending on it, does not
   forward its access tokens, and does not run on interview pads. The problem you
   paste stays in Firefox session storage. The local host sends it to Gemini for
-  analysis, and sends code and console output to Gemini Live when the interview
-  tools request them. Session logs record run numbers, status and sizes, not code
+  analysis, and sends code and console output to Gemini Live during tool lookups
+  and host-initiated review requests. Session logs record run numbers, status and sizes, not code
   or output.
 - Optional CoderPad interview instructions stay in Firefox session storage until
   you click **Stop** or quit Firefox. The local host holds them in memory for the
@@ -26,7 +26,9 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
   LeetCode attempt the extension reads the site's existing execution request
   and corresponding judge response for test inputs, comparisons, outputs and
   errors. It makes no additional site requests. Both sites' visible results
-  may also appear in the log. An accepted submission or **Stop** sends the
+  may also appear in the log. **Auto log** remembers the first edit time in
+  the tab and discards a log if its only attempt is an accepted submission.
+  Otherwise, an accepted submission or **Stop** sends the
   plain-text report to the local Firefox helper, which writes it under
   `host/logs/no-mic/`. **Auto log** also saves the previous automatic report
   when you run or submit in another problem or tab. The session
@@ -39,13 +41,15 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
   may be wrong; it includes confidence and assumptions and is not externally
   verified.
 - The local host sends the resulting private interviewer dossier, code when
-  requested through the interview tools, microphone audio, and conversation
+  requested through the interview tools or a host-initiated review, microphone audio, and conversation
   context to the configured Gemini Live model. If analysis fails, the Live
   interview continues neutrally and no paid fallback is attempted.
 - The host also sends the latest candidate utterance, up to six recent
   transcript excerpts, an outstanding interviewer question, pending review and
-  playback status, interview mode and phase, typing status and time since
-  the last edit to the Gemini Decisions API (Gemini Decision 2 by default). These requests omit
+  playback status, interview mode and phase, clarification and editing flags and time since
+  the last edit to the Gemini Decisions API (Gemini Decision 2 by default).
+  After a review plays, a separate Decisions request checks relevance using up to
+  500 characters each from the original request and spoken reply. These requests omit
   raw audio and editor contents. Intent, mode, latency and fallback events
   are recorded in the local session log.
 - The user is responsible for accepting Google's free-tier data handling before
@@ -53,6 +57,8 @@ database, analytics, advertising, automatic updates, or third-party telemetry.
 - The Gemini API key remains in the local `host/.env` file and is never sent to
   or stored by the extension.
 - No raw microphone audio is written to disk.
+- Firefox saves the Automatic Focus preference locally. The failure notice
+  is a bundled synthetic voice clip containing only fixed instructions.
 - Local token-usage JSONL logs are written under `host/logs/interview/`, and a readable
   speaker-labelled transcript is written under `host/transcripts/` when an
   interview ends. The private solution dossier and any source list are not

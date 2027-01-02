@@ -34,13 +34,14 @@ test("the viewer follows each revision, moves the winner and clears unavailable 
     browser: { runtime },
     setTimeout() {},
   });
-  async function update(revision, choice, probabilities, source = "gemini") {
+  async function update(revision, choice, probabilities, source = "gemini", extra = {}) {
     next({
       ok: true, running: true, revision, model: "test",
       voiceStatus: ["", "listening", "thinking", "speaking", "focused", "focused"][revision],
       automaticFocus: revision === 5,
       criteria: { self_talk: "Debugging aloud.", question: "Asking for help." },
       decision: { choice, probabilities, source, updatedAt: Date.now() },
+      ...extra,
     });
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -69,6 +70,16 @@ test("the viewer follows each revision, moves the winner and clears unavailable 
   assert.match(elements.notice.textContent, /Automatic Focus/);
   assert.ok(rows.every((row) => row.probability.textContent === "—" && row.bar.style.width === "0%"));
   assert.deepEqual(messages.map((m) => m.after), [null, 1, 2, 3, 4, 5]);
+  let revision = 5;
+  for (const [reviewStatus, label] of Object.entries({
+    reading: "Reading code", generating: "Generating feedback", retrying: "Retrying", unavailable: "Review unavailable",
+  })) {
+    await update(++revision, "question", {}, "gemini", { voiceStatus: "thinking", reviewStatus });
+    assert.equal(elements.status.textContent, label);
+  }
+  assert.match(elements.notice.textContent, /try again/);
+  await update(++revision, "question", {}, "gemini", { voiceStatus: "listening", clarifying: true });
+  assert.match(elements.notice.textContent, /One requirement/);
   next({ ok: false });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(elements.status.textContent, "Offline");

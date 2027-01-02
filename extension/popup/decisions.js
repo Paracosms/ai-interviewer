@@ -40,7 +40,7 @@
     $("notice").textContent = notice;
   }
 
-  function renderSnapshot({ model, running, decision, voiceStatus, automaticFocus }) {
+  function renderSnapshot({ model, running, decision, voiceStatus, automaticFocus, reviewStatus, clarifying }) {
     $("model").textContent = model;
     renderDecision(decision);
     if (!running) {
@@ -48,10 +48,22 @@
       return;
     }
     const labels = { listening: "Listening", thinking: "Thinking", speaking: "Speaking", focused: "Focused" };
+    const reviews = {
+      reading: ["Reading code", "Checking the current editor revision."],
+      generating: ["Generating feedback", "Waiting for an answer to your review request."],
+      retrying: ["Retrying", "Requesting the original review with a fresh snapshot."],
+      unavailable: ["Review unavailable", "Check editor sync and say “try again” to repeat the review."],
+    };
+    if (reviews[reviewStatus] && (voiceStatus !== "speaking" || reviewStatus === "unavailable")) {
+      $("status").title = reviews[reviewStatus][1];
+      showStatus(...reviews[reviewStatus]);
+      return;
+    }
     let notice = "";
     if (!decision) notice = "Waiting for the first classified turn…";
     else if (decision.source === "fallback") notice = "Local fallback selected the intent.";
     else if (!Object.keys(decision.probabilities).length) notice = "Classification returned without probabilities.";
+    if (clarifying) notice = "One requirement at a time. Say “next” to continue or “I’m ready to code” to finish.";
     if (voiceStatus === "focused") {
       const explanation = automaticFocus
         ? "Automatic Focus ends after typing pauses or you ask a question."

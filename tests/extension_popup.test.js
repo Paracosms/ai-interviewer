@@ -20,7 +20,7 @@ function makeElement() {
 async function loadPopup(offline = false, log = null, autoLog = false, sandbox = null) {
   const elementIds = [
     "coderpad-settings", "problem-input", "instructions-input", "allow-coderpad", "coderpad-status",
-    "show-decisions",
+    "show-decisions", "auto-focus",
     "host-folder", "auto-launch", "auto-log", "browse-host", "launcher-message",
     "host-port",
     "save-port",
@@ -104,7 +104,7 @@ async function loadPopup(offline = false, log = null, autoLog = false, sandbox =
           return { ok: true, log, filename: "Practice-two-sum.txt" };
         }
         if (message.type === "GET_LAUNCH_STATE") return { autoLaunch: true, autoLog };
-        if (message.type === "SAVE_AUTO_LOG") return { ok: true };
+        if (["SAVE_AUTO_LOG", "SAVE_AUTO_FOCUS"].includes(message.type)) return { ok: true };
         if (message.type === "START_INTERVIEW") return { ok: false, error: "Run setup.ps1" };
         if (offline && ["HOST_HEALTH", "GET_HOST_STATUS"].includes(message.type)) return { ok: false };
         if (message.type === "GET_HOST_PORT") {
@@ -251,6 +251,16 @@ test("popup exposes a focus-mode toggle", async () => {
   assert.ok(popup.runtimeMessages.some(
     (message) => message.type === "SET_INTERACTION_MODE" && message.mode === "focus",
   ));
+});
+
+test("Automatic Focus changes during the interview without toggling manual Focus", async () => {
+  const popup = await loadPopup();
+  const control = popup.elements["auto-focus"];
+  assert.equal(control.checked, true);
+  control.checked = false;
+  await control.listeners.change();
+  assert.ok(popup.runtimeMessages.some((m) => m.type === "SAVE_AUTO_FOCUS" && m.running && !m.enabled));
+  assert.ok(!popup.runtimeMessages.some((m) => m.type === "SET_INTERACTION_MODE"));
 });
 
 test("popup saves the selected interviewer voice", async () => {

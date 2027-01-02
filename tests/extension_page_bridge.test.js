@@ -351,6 +351,7 @@ test("page bridge debounces snapshots and throttles typing activity on Monaco ch
   let nextTimeoutId = 1;
   let now = 1000;
   let onDidChangeContentCb = null;
+  const edits = [];
   const model = makeModel("class Solution: pass", "python", "active", { attached: true });
   model.onDidChangeContent = (cb) => {
     onDidChangeContentCb = cb;
@@ -359,11 +360,12 @@ test("page bridge debounces snapshots and throttles typing activity on Monaco ch
   const window = {
     location: { href: "https://leetcode.com/problems/two-sum/", origin: "https://leetcode.com" },
     postMessage(message) { messages.push(message); },
+    dispatchEvent(event) { edits.push(event.type); },
     monaco: { editor: { getModels: () => [model] } },
   };
   const source = fs.readFileSync(path.join(__dirname, "..", "extension", "page_bridge.js"), "utf8");
   vm.runInNewContext(source, {
-    Date: { now: () => now },
+    Event, Date: { now: () => now },
     window,
     setInterval() { return 1; },
     setTimeout(callback) {
@@ -381,6 +383,8 @@ test("page bridge debounces snapshots and throttles typing activity on Monaco ch
   onDidChangeContentCb();
   model.setValue("class Solution: return 2");
   onDidChangeContentCb();
+  onDidChangeContentCb({ isFlush: true });
+  assert.deepEqual(edits, ["ai-interviewer-editor-change", "ai-interviewer-editor-change"]);
 
   assert.equal(messages.filter((m) => m.type === "TYPING_ACTIVITY").length, 1);
   assert.equal(messages.filter((m) => m.type === "CODE_SNAPSHOT").length, 1);

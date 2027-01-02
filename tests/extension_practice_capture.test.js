@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function practicePage(neet = false, { manual = true, sendMessage = () => {} } = {}) {
+function practicePage(neet = false, { manual = true, sendMessage = () => {}, now = Date.now } = {}) {
   const origin = neet ? "https://neetcode.io" : "https://leetcode.com";
   const problem = origin + "/problems/two-sum";
   const messages = [];
@@ -41,7 +41,7 @@ function practicePage(neet = false, { manual = true, sendMessage = () => {} } = 
     postMessage() {},
   };
   const context = vm.createContext({
-    window, crypto, Event, CustomEvent, URL,
+    window, crypto, Event, CustomEvent, URL, Date: { now },
     browser: {
       runtime: { async sendMessage(message) { messages.push(message); return sendMessage(message); } },
       storage: { local: {
@@ -110,6 +110,35 @@ function practicePage(neet = false, { manual = true, sendMessage = () => {} } = 
     },
   };
 }
+
+test("Auto log remembers only the first edit until binding, navigation or disable", () => {
+  let now = 10000;
+  const page = practicePage(false, { manual: false, now: () => now });
+  const edit = () => page.window.dispatchEvent(new Event("ai-interviewer-editor-change"));
+  page.setAutoLog(true);
+  edit();
+  now += 5000;
+  edit();
+  assert.equal(page.messages.length, 0);
+  page.click("Run");
+  assert.equal(page.messages[0].firstEditAt, 10000);
+  page.capture.setLog({ problem: page.problem, started: 10000, automatic: true });
+  edit();
+  page.capture.setLog(null);
+  page.click("Submit");
+  assert.equal(page.messages[1].firstEditAt, undefined);
+  edit();
+  page.window.location.href = "https://leetcode.com/problems/merge-intervals/";
+  page.capture.resetEdits();
+  page.window.location.href = page.problem;
+  page.click("Run");
+  assert.equal(page.messages[2].firstEditAt, undefined);
+  edit();
+  page.setAutoLog(false);
+  page.setAutoLog(true);
+  page.click("Run");
+  assert.equal(page.messages[3].firstEditAt, undefined);
+});
 
 test("Auto log captures the first Run and buffers its judge result until the tab is bound", async () => {
   let approve;

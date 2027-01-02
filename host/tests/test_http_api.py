@@ -72,7 +72,7 @@ async def test_health_and_status_endpoints(tmp_path):
         assert await health.json() == {
             "ok": True,
             "protocolVersion": 1,
-            "hostVersion": "0.1.7",
+            "hostVersion": "0.1.8",
             "sessionStatus": "stopped",
             "port": 8765,
         }
@@ -310,6 +310,30 @@ async def test_problem_change_is_visible_in_host_status(
     finally:
         await client.post("/session/stop")
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_auto_focus_preference_and_review_status(tmp_path):
+    app = make_app(make_config(tmp_path))
+    state = app[RUNTIME_KEY].state
+    async with TestClient(TestServer(app)) as client:
+        payload = start_payload()
+        payload["autoFocusEnabled"] = "false"
+        assert (await client.post("/session/start", json=payload)).status == 400
+        payload["autoFocusEnabled"] = False
+        assert (await client.post("/session/start", json=payload)).status == 200
+        assert not state.auto_focus_enabled
+        for enabled in (True, False):
+            state.set_interaction_mode("focus", automatic=not enabled)
+            change = {"protocolVersion": 1, "autoFocusEnabled": enabled}
+            assert (await client.post("/session/mode", json=change)).status == 200
+            status = await (await client.get("/session/status")).json()
+            assert status["autoFocusEnabled"] is enabled
+            assert status["interactionMode"] == ("focus" if enabled else "conversation")
+        state.set_review_status("unavailable")
+        assert (await (await client.get("/session/decisions")).json())["reviewStatus"] == "unavailable"
+        await client.post("/session/stop")
+        assert state.auto_focus_enabled and state.review_status is None
 
 
 @pytest.mark.asyncio

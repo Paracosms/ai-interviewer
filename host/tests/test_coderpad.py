@@ -361,12 +361,16 @@ async def test_sandbox_audio_only_answers_the_candidate():
 
 
 @pytest.mark.asyncio
-async def test_sandbox_stays_quiet_while_typing_except_for_direct_questions():
+async def test_sandbox_suppresses_coding_narration_but_allows_discussion_while_typing():
     state = sandbox_state()
     state.mark_typing_activity()  # One recent keystroke, not yet Focus mode.
     gate = gate_for("discussion", state)
     await speak(gate, "So I will loop over the numbers.")
     assert not len(gate.audio.output_buffer) and not gate.focused
+
+    gate = gate_for("discussion", state)
+    await speak(gate, "I understand the first constraint.")
+    assert gate.audio.output_buffer.read(4) == b"pcm!" and not gate.focused
 
     gate = gate_for("question", state)
     gate.start()

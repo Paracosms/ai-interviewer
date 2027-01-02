@@ -129,14 +129,18 @@ async def test_stage_handoffs_open_focus_only_when_instructions_exist():
 
 @pytest.mark.asyncio
 async def test_lookup_finishes_permitted_reviews_even_without_a_private_brief():
-    for briefed, intent, plays in ((True, "question", True), (False, "question", True),
-                                   (True, "self_talk", False)):
+    for briefed, intent, plays, words in (
+        (True, "question", True, "Could you look at my code?"),
+        (False, "question", True, "Could you look at my code?"),
+        (True, "self_talk", True, "Could you look at my code?"),
+        (True, "self_talk", False, "I should look at my code."),
+    ):
         state = sandbox_state()
         state.interview_instructions = BRIEF if briefed else ""
         state.set_interaction_mode("focus")
         gate = gate_for(intent, state)
         gate.start()
-        gate.transcript("Could you look at my code?")
+        gate.transcript(words)
         gate.end()
         gate.receive(b"wait", "Let me check.", True)
         await gate.task

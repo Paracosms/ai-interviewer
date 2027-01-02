@@ -215,6 +215,8 @@ def validate_start_payload(
         raise ApiError("CoderPad mocks support Python 3 only.")
     # An optional private brief for sandbox mocks. Other sites ignore it.
     instructions = _optional_note(payload, "interviewInstructions").strip() if sandbox else ""
+    if not isinstance(payload.get("autoFocusEnabled", True), bool):
+        raise ApiError("autoFocusEnabled must be a boolean.")
     return {
         "protocolVersion": PROTOCOL_VERSION,
         "pageUrl": page_url,
@@ -227,6 +229,7 @@ def validate_start_payload(
         "codeSourceId": _optional_code_source_id(payload),
         "voice": voice,
         "interviewInstructions": instructions,
+        "autoFocusEnabled": payload.get("autoFocusEnabled", True),
     }
 
 
@@ -338,6 +341,8 @@ async def session_decisions(request: web.Request) -> web.Response:
         "ok": True, "running": running, "model": runtime.config.focus_model,
         "voiceStatus": state.voice_status if running else None,
         "automaticFocus": state.automatic_focus if running else False,
+        "reviewStatus": state.review_status if running else None,
+        "clarifying": running and state.clarifying,
         "criteria": INTENT["criteria"], "revision": state.decision_revision,
         "decision": state.latest_decision if running else None,
     })
@@ -370,6 +375,7 @@ async def session_start(request: web.Request) -> web.Response:
         code_version=payload["codeVersion"],
         code_source_id=payload["codeSourceId"],
         interview_instructions=payload["interviewInstructions"],
+        auto_focus_enabled=payload["autoFocusEnabled"],
     )
 
     try:
@@ -509,7 +515,7 @@ async def session_activity(request: web.Request) -> web.Response:
     if conflict := _session_conflict(runtime.state, session_id):
         return conflict
 
-    if runtime.state.mark_typing_activity():
+    if runtime.state.mark_typing_activity() and runtime.state.editing_code:
         runtime.controller.sustained_typing()
     return _json_response({"ok": True, "status": "accepted"})
 
@@ -517,7 +523,22 @@ async def session_activity(request: web.Request) -> web.Response:
 async def session_mode(request: web.Request) -> web.Response:
     runtime = _runtime(request)
     try:
-        mode = validate_mode_payload(await _read_json(request))
+        payload = await _read_json(request)
+        if "autoFocusEnabled" in payload:
+            _require_protocol(payload)
+            enabled = payload["autoFocusEnabled"]
+            if not isinstance(enabled, bool) or "mode" in payload:
+                raise ApiError("Specify autoFocusEnabled alone as a boolean.")
+            if not runtime.state.is_active:
+                raise StateError("No interview is currently running.")
+            was_automatic = runtime.state.automatic_focus
+            runtime.state.set_auto_focus(enabled)
+            if was_automatic and not enabled:
+                runtime.controller.log_interaction_mode("preference", runtime.state)
+            return _json_response({"ok": True, "autoFocusEnabled": enabled})
+        mode = validate_mode_payload(payload)
+    except StateError as exc:
+        return _json_response({"ok": False, "error": str(exc)}, status=409)
     except ApiError as exc:
         return _json_response({"ok": False, "error": exc.message}, status=exc.status)
     try:

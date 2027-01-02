@@ -290,6 +290,7 @@
   }
 
   function resetForNavigation() {
+    practiceCapture.resetEdits();
     if (codeDebounceTimer !== null) {
       clearTimeout(codeDebounceTimer);
       codeDebounceTimer = null;

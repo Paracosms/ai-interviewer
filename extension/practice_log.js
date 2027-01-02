@@ -47,7 +47,7 @@ const practiceLog = (() => {
     }
     await save({
       tabId, problem, title: page.problemTitle, automatic: Boolean(opening),
-      started: opening?.attempt.at ?? Date.now(),
+      started: opening?.firstEditAt ?? opening?.attempt.at ?? Date.now(),
       attempts: opening ? [opening.attempt] : [],
     });
     try {
@@ -77,7 +77,9 @@ const practiceLog = (() => {
     const sameLog = current && tabId === current.tabId && problem === current.problem;
     if (!sameLog) {
       if (!unbound || (current && !current.automatic) || !await canAutoStartLog()) return { ok: false };
-      return start(tabId, { problem, attempt }, native);
+      const firstEditAt = Number.isSafeInteger(message.firstEditAt) && message.firstEditAt > 0
+        && message.firstEditAt <= attempt.at ? message.firstEditAt : undefined;
+      return start(tabId, { problem, attempt, firstEditAt }, native);
     }
     if (!unbound && message.started !== current.started) return { ok: false };
     const attempts = [...current.attempts];
@@ -101,6 +103,7 @@ const practiceLog = (() => {
     }
     // Finish inside the same queue operation, after persisting the final result.
     // The public stop() would enqueue behind this operation and deadlock.
+    if (autoStop && current.automatic && attempts.length === 1) return clearLog();
     if (autoStop) return stop(native);
     return { ok: true, ...(unbound && { binding: tabLog(tabId) }) };
   }
@@ -136,10 +139,15 @@ const practiceLog = (() => {
       await save({ ...current, saveError: error });
       return { ok: false, error };
     }
+    await clearLog();
+    return { ok: true, log: null, filename };
+  }
+
+  async function clearLog() {
     const { tabId } = current;
     await save(null);
     await browser.tabs.sendMessage(tabId, { type: "SET_TAB_LOG", log: null }).catch(() => {});
-    return { ok: true, log: null, filename };
+    return { ok: true, log: null };
   }
 
   // Serialize result updates with attempts and Stop so a late write cannot

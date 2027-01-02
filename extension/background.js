@@ -195,6 +195,12 @@
       return { ok: false, error: "An interview is already active or changing state." };
     }
     await coderpadSession.release(); // A binding left from an ended session.
+    if ((await browser.storage.local.get("autoFocusEnabled")).autoFocusEnabled === false) {
+      if (!health.hostVersion || health.hostVersion.localeCompare("0.1.8", undefined, { numeric: true }) < 0) {
+        return { ok: false, error: "Restart the updated host to disable Automatic Focus." };
+      }
+      payload = { ...payload, autoFocusEnabled: false };
+    }
     if (payload.site === "coderpad") return startSandboxInterview(tabId, payload, health);
     const { pageState } = await browser.tabs.sendMessage(tabId, { type: "REQUEST_PAGE_STATE" });
     if (!pageState?.detected || problemIdentity(pageState.pageUrl) !== problemIdentity(payload.pageUrl)) {
@@ -214,7 +220,7 @@
   }
 
   // The candidate pastes the problem, and the selected sandbox tab supplies code.
-  async function startSandboxInterview(tabId, { problemText, interviewInstructions, voice }, { port, hostVersion }) {
+  async function startSandboxInterview(tabId, { problemText, interviewInstructions, voice, autoFocusEnabled }, { port, hostVersion }) {
     const response = await browser.tabs.sendMessage(tabId, { type: "REQUEST_CODERPAD_STATE" }).catch(() => null);
     const page = response?.state;
     if (!page?.ready) return { ok: false, error: page?.error || "Reload the CoderPad sandbox tab and try again." };
@@ -234,6 +240,7 @@
         problemTitle: heading.slice(0, 80) || "Pasted problem", problemText: problem,
         language: "python3", code: page.code, codeVersion: 1, codeSourceId: "coderpad", voice,
         ...(instructions && { interviewInstructions: instructions }),
+        ...(autoFocusEnabled === false && { autoFocusEnabled }),
       },
     });
     if (result.ok) await coderpadSession.bind(tabId, result.sessionId, page.padId, port, page.code);
@@ -250,7 +257,7 @@
   async function handleMessage(message, sender = {}) {
     const type = message?.type;
     if (["START_LOG", "STOP_LOG", "GET_LOG_STATUS", "START_INTERVIEW", "BROWSE_HOST", "GET_LOCATION",
-        "SAVE_AUTO_LAUNCH", "SAVE_AUTO_LOG", "SAVE_HOST_PORT", "GET_LAUNCH_STATE",
+        "SAVE_AUTO_LAUNCH", "SAVE_AUTO_LOG", "SAVE_AUTO_FOCUS", "SAVE_HOST_PORT", "GET_LAUNCH_STATE",
         "GET_CODERPAD_PROBLEM", "SAVE_CODERPAD_PROBLEM",
         "GET_CODERPAD_INSTRUCTIONS", "SAVE_CODERPAD_INSTRUCTIONS"].includes(type)
         && sender.url !== browser.runtime.getURL("popup/popup.html")) {
@@ -291,8 +298,20 @@
       return practiceLog.record(message, sender, native, canAutoStartLog);
     }
     if (type === "GET_LAUNCH_STATE") {
-      const { autoLaunch, autoLog } = await browser.storage.local.get(["autoLaunch", "autoLog"]);
-      return { phase, startError, browsing, location, autoLaunch: autoLaunch !== false, autoLog: autoLog === true };
+      const { autoLaunch, autoLog, autoFocusEnabled } = await browser.storage.local.get(["autoLaunch", "autoLog", "autoFocusEnabled"]);
+      return { phase, startError, browsing, location, autoLaunch: autoLaunch !== false,
+        autoLog: autoLog === true, autoFocusEnabled: autoFocusEnabled !== false };
+    }
+    if (type === "SAVE_AUTO_FOCUS") {
+      const autoFocusEnabled = message.enabled === true;
+      if (message.running) {
+        const changed = await requestHost("/session/mode", {
+          method: "POST", body: { protocolVersion: PROTOCOL_VERSION, autoFocusEnabled },
+        });
+        if (!changed.ok) return changed;
+      }
+      await browser.storage.local.set({ autoFocusEnabled });
+      return { ok: true };
     }
     if (type === "SAVE_AUTO_LOG") {
       await browser.storage.local.set({ autoLog: message.enabled === true });

@@ -78,9 +78,9 @@ _HELP_DECLINED = re.compile(
 _STAGE_HANDOFF = re.compile(
     r"(?:(?:okay|ok|alright|all right|so|yeah|um|uh)[, ]+)*"
     r"(?P<command>base,?(?: is)? saved|(?:let's|let us) (?:uh )?base save(?: here)?|"
-    r"(?:(?:let's|let us|can we) (?:move (?:on )?to |start )(?:the )?)?de-?brief|"
+    r"(?:(?:let's|let us|can we) (?:move (?:on )?to |go to |start )(?:the )?)?de-?brief|"
     r"(?:(?:i'm |i am )?ready for (?:your )?(?:final )?feedback)|"
-    r"(?:(?:let's|let us|can we) (?:move (?:on )?to |start )(?:the )?)?discussion)"
+    r"(?:(?:let's|let us|can we) (?:move (?:on )?to |go to |start )(?:the )?)?discussion)"
     r"(?:[, ]+(?:now|please))?(?= ?(?:,|$))"
 )
 

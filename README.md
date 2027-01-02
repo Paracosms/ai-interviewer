@@ -37,7 +37,12 @@ does not start the interview server, open the microphone or contact Gemini.
 
 Enable **Auto log** under **Advanced → Local server** to start a practice log
 with the first **Run** or **Submit** whenever an interview is inactive. The
-first attempt includes its code and result. If you run or submit in another
+report starts at the first editor change observed on that problem in the tab,
+or at the first attempt if no edit was observed. Opening a page or editing
+alone creates no file. If the first attempt is an accepted **Submit**, Auto
+log closes without saving, even if you edited the code first.
+
+The first attempt includes its code and result. If you run or submit in another
 problem or tab, Auto log saves the unfinished report first and starts a
 separate report with that attempt. If saving fails, the previous log stays
 open. Click **Stop** to retry, then run or submit again on the new problem.
@@ -64,8 +69,7 @@ Bring your own problem and write Python 3 in your personal
 
 ### Set up
 
-1. Restart the local host so it runs 0.1.7, and install the signed 0.1.22
-   extension.
+1. Restart the local host so it runs 0.1.8 and load extension 0.1.23.
 2. Firefox does not grant a site that an update adds. Open the popup and click
    **Allow CoderPad sandbox access**.
 3. Reload the sandbox tab.
@@ -258,7 +262,7 @@ Build from the repository root:
 ```
 
 The script generates readable source artifacts under
-`extension/dist/leetcode_ai_interviewer-0.1.22.zip`, runs `web-ext lint`, and
+`extension/dist/leetcode_ai_interviewer-0.1.23.zip`, runs `web-ext lint`, and
 keeps the stable Gecko ID:
 
 ```text
@@ -302,15 +306,23 @@ extension.
    background.
 10. Adjust **Speaker volume** in the extension popup at any time, including while
    the interviewer is speaking.
-11. Five seconds of sustained typing or recognized coding narration starts
-    automatic Focus. It releases when you ask a question, finish a conversational
+11. **Automatic Focus while coding** is enabled by default. Clear it in the
+    popup to disable automatic entry during this and future interviews.
+    With it enabled, five seconds of sustained code editing or recognized
+    coding narration starts automatic Focus. Python comments, common examples
+    and assertions can be edited while you discuss the problem. For other
+    languages, changes to non-whitespace text still count as coding.
+    Ask for “one requirement at a time” to take notes, say “next” to continue
+    and “I'm ready to code” to end clarification.
+    Automatic Focus releases when you ask a question, finish a conversational
     answer or hand back the floor. It also releases four seconds after typing
     activity expires or the last coding narration, whichever is later.
 12. Say "enter focus mode" or use **Enter Focus** to stay quiet across pauses.
     A direct question or an answer to the interviewer's question allows a reply
     without leaving explicit Focus. Say "I'm done", "ready to test" or report
     finished testing to hand back the floor. Say "resume conversation" to discuss
-    without advancing the phase. Popup changes cancel the pending reply.
+    without advancing the phase. Manual mode changes cancel the pending reply.
+    The Automatic Focus checkbox preserves manual Focus and pending replies.
 13. Edit code normally on either site. Debounced full-buffer updates go to the
     localhost host.
 14. Click **Stop** when finished.
@@ -339,7 +351,9 @@ created or stored.
 The host sends recent transcript excerpts, the outstanding question, review
 and playback status, and editor activity metadata to
 [Gemini Decision 2](https://ai.google.dev/gemini-api/docs/decisions) through the
-Decisions API for each spoken turn that needs classification.
+Decisions API for each spoken turn that needs classification. A separate
+bounded check compares a played review with its original request. If that
+check is unavailable, the host uses its local progress and playback checks.
 `GEMINI_FOCUS_MODEL` must support Decisions choice questions. This uses
 additional Gemini API quota. The host buffers Live audio during classification
 and falls back to local rules after 1.5 seconds or a model error. In Focus the
@@ -359,9 +373,10 @@ The dot in that window shows the voice interviewer's state. **Listening**
 means normal conversation, **Focused** means quiet coding mode, **Thinking**
 means the host is waiting for a decision or audio, and **Speaking** means
 the output callback is consuming interviewer audio. Thinking does not measure
-Gemini's internal reasoning time.
+Gemini's internal reasoning time. Reviews can also show **Reading code**,
+**Generating feedback**, **Retrying** or **Review unavailable**.
 
-Normal speech ends after 1,200 ms of silence or 2.5 seconds while typing.
+Normal speech ends after 1,200 ms of silence or 2.5 seconds while editing code.
 After 25 seconds of continuous activity an 800 ms pause ends the turn.
 Speech detection requires 4 of 6
 voiced frames, increasing to 8 of 10 while waiting for an answer. New sounds
@@ -369,12 +384,17 @@ hold the reply until words confirm an interruption or the sound ends.
 The host temporarily pauses microphone forwarding during the
 opening greeting and a requested debrief. If a direct question or handoff
 gets no playback, the host requests at most one repeat. Explicit mode
-changes and new confirmed speech cancel pending replies.
+changes and new requests cancel pending replies. A repeated question or
+check-in can recover the outstanding review.
 
 A short acknowledgment such as “Okay” leaves the current mode unchanged.
 Code inspections, performance reviews and debriefs require a fresh state lookup.
 A progress announcement keeps the review pending until the result plays.
-Missing replies get at most one automatic retry. The log records timing, voiced duration
+When Live has not started a lookup or a response, the host can send the
+current tool result with the original request. Missing replies get at most
+one automatic retry. If a review still fails, a fixed local voice notice
+plays through the same speaker and volume control. Say “try again” to repeat
+the original request. The log records timing, voiced duration
 and typing state in `voice_activity`. A `speech_unconfirmed` event means
 the previous turn was preserved at the end of activity. A transcript can
 still arrive later. A `speech_without_transcript` event marks a new turn

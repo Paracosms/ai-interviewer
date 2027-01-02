@@ -5,8 +5,8 @@ Look up the symptom before changing the behavior. Entries use the **Firefox exte
 | If this happens again | Start here | Also check |
 | --- | --- | --- |
 | The interviewer cuts me off or waits too long | [Speech timing](#speech-timing) | [The 700 ms rollback](#host-016) |
-| I keep saying “Hello” or a review never arrives | [Missing replies](#missing-replies) | [Earlier playback fixes](#host-015) |
-| Focus swallows an answer | [Focus and conversation](#focus-and-conversation) | [First decision classifier](#0112) |
+| I keep saying “Hello” or a review never arrives | [Review recovery](#review-recovery) | [Missing replies](#missing-replies) and [earlier playback fixes](#host-015) |
+| Taking notes triggers Focus or Focus swallows an answer | [Taking notes](#taking-notes) | [Focus and conversation](#focus-and-conversation) and [first decision classifier](#0112) |
 | A follow-up repeats or the debrief changes the rules | [Review and stage tracking](#review-and-stage-tracking) | [Private instructions](#0120) |
 | Practice logs are missing or belong to the wrong problem | [Problem switching](#0118) | [Capture](#0117) and [saving](#0116) |
 | The interviewer sees old code or audio stutters | [Editor and playback history](#0110) | [Current audio tests](host/tests/test_audio_io.py) |
@@ -14,6 +14,36 @@ Look up the symptom before changing the behavior. Entries use the **Firefox exte
 ## Unreleased
 
 Add new issues here until the affected extension and host versions are known. Follow the [entry format](#adding-an-entry).
+
+**2027-01-01 · Auto log timing and cleanup submissions.** Removing debug prints and resubmitting after a solve produced a second, seconds-long report. [First-attempt capture](#0117) used Run or Submit as the start time and saved even a single accepted submission. It missed time spent editing before execution.
+
+Auto log now remembers the first Monaco edit in the tab for that problem. Run or Submit still opens the log and supplies the fallback time. A first-attempt accepted submission clears the automatic log without writing a file. Manual logs, retries and [unfinished problem switches](#0118) still save.
+
+Simulated checks cover [edit timing](tests/extension_page_bridge.test.js), [resetting the timestamp](tests/extension_practice_capture.test.js) and [saving and discarding](tests/extension_port_handling.test.js). Live Firefox check pending on both sites. Edit, wait, Run and submit successfully. Verify the report starts at the edit, then remove a print and resubmit successfully. Only the original report should exist.
+
+## 0.1.23
+
+**Host 0.1.8 · 2026-12-31 · CoderPad**
+
+### Taking notes
+
+The December 31 mock entered automatic Focus 24 times, 16 from typing. A spoken constraint was classified as implementation. The [0.1.22 delay](#focus-and-conversation) still treated comment edits as implementation and CoderPad could suppress discussion after a single keystroke.
+
+- [Editor state](host/interviewer/state.py) compares Python statements without comments. Common examples and assertions stay conversational. Five seconds of sustained code editing or coding narration can still enter Focus. Other languages use text changes. The popup saves **Automatic Focus while coding** locally. Disabling it leaves manual Focus and outstanding answers intact.
+- Asking for one requirement at a time starts clarification. Ask for the next item or say “I'm ready to code” to finish. The host suppresses automatic entry during clarification. Live is instructed to correct restatements before advancing and to probe unsupported complexity, retry and benchmark claims. The [1,200 ms pause](#host-016) stays in place during notes, with the [existing long-turn exception](#speech-timing).
+- Regression checks cover [notes, narration and clarification](host/tests/test_review_recovery.py), [CoderPad conversation](host/tests/test_coderpad.py), [active preferences](host/tests/test_http_api.py) and [saved preferences](tests/extension_port_handling.test.js).
+
+### Review recovery
+
+All 11 classified inspections had playback permission. Three progress announcements escaped the [0.1.22 preamble checks](#missing-replies). Nine `missing_state` events and three `review_unavailable` resets showed another failure path. A review could exhaust its retry and end silently. The first debrief request discarded about 33 seconds of generated audio. Those counters do not establish what the discarded speech said.
+
+- The [controller](host/interviewer/focus.py) retains the request through progress, repeated check-ins and connection rotation. It recognizes questions embedded in narration and more [stage commands](host/interviewer/turn_taking.py). After a substantive review plays, Gemini Decisions checks whether it addressed the original request. A failed classification falls back to local checks.
+- If no lookup or response has started after a 500 ms grace period, the [host](host/interviewer/gemini_session.py) can send the current restricted tool result with the request. Recovery refreshes the snapshot. Late lookups cannot approve earlier audio. Unverified streams have a 12-second limit per attempt, with one automatic retry. Verified playback may finish. On failure a local voice notice asks the candidate to say “try again”. The [viewer](extension/popup/decisions.js) shows lookup, generation, retry and failure.
+- [Recovery tests](host/tests/test_review_recovery.py) cover progress without a result, new requests during verification, stale revisions, disconnects, retries and unavailable audio. [Earlier voice cases](host/tests/test_voice_regressions.py) still reject stale debriefs and verify the local notice. [Viewer tests](tests/extension_decisions.test.js) check status changes.
+
+**Verification.** 236 Python and 98 JavaScript tests passed. Firefox lint reported no issues. Offline checks recognized all six progress announcements in the December 31 session. The unsigned ZIP contents matched the extension source. No private session data was added to the fixtures.
+
+**Live check still needed.** On Firefox with the updated host, ask for one requirement at a time, type comments for ten seconds and confirm that conversation continues. Switch to coding, ask for a test review while typing and follow up before the result. Expect one specific answer. Pause editor sync and request another review. Check the voice notice and viewer, restore sync and say “try again”. End with a spoken debrief. Live pacing, model relevance judgments, device playback and end-to-end latency remain unverified.
 
 ## 0.1.22
 

@@ -14,6 +14,14 @@ const practiceCapture = (() => {
   let observedAttempt;
   let shortcutAt = 0;
   let autoLog;
+  let firstEdit;
+
+  function noteEdit() {
+    const problem = currentProblem();
+    if (autoLog && problem && log?.problem !== problem && firstEdit?.problem !== problem) {
+      firstEdit = { problem, at: Date.now() };
+    }
+  }
 
   function currentProblem() {
     return window.location.href.match(/^https:\/\/(?:leetcode\.com|neetcode\.io)\/problems\/[^/?#]+/)?.[0];
@@ -285,6 +293,7 @@ const practiceCapture = (() => {
     const id = crypto.randomUUID();
     const saved = browser.runtime.sendMessage({
       type: "LOG_ATTEMPT", ...binding, problem, id, action,
+      ...(!binding && firstEdit?.problem === problem && { firstEditAt: firstEdit.at }),
       code: snapshot?.code ?? "[Editor unavailable at execution time]",
       language: snapshot?.language ?? "unknown",
     }).catch(() => null);
@@ -327,18 +336,29 @@ const practiceCapture = (() => {
     // Neither message should interrupt the new problem's first execution.
     const observing = observedAttempt?.problem;
     if (observing && (next ? next.problem !== observing : log?.problem === observing)) disconnect();
+    // Keep the new problem's timestamp until its own binding succeeds.
+    if (next && next.problem === firstEdit?.problem) firstEdit = undefined;
     log = next;
     getLatestSnapshot = fallbackSnapshot;
   }
 
+  window.addEventListener("ai-interviewer-editor-change", noteEdit);
   window.addEventListener("click", click, true);
   window.addEventListener("keydown", keydown, true);
   browser.storage.local.onChanged.addListener((changes) => {
-    if (changes.autoLog) autoLog = changes.autoLog.newValue === true;
+    if (changes.autoLog) {
+      autoLog = changes.autoLog.newValue === true;
+      if (!autoLog) firstEdit = undefined;
+    }
   });
   browser.storage.local.get("autoLog").then((stored) => {
     autoLog ??= stored.autoLog === true;
   }).catch(() => {});
 
-  return { setLog, hasEditor: () => Boolean(readEditor()) };
+  function resetEdits() {
+    // A synchronous edit may beat the content script's navigation check.
+    if (firstEdit?.problem !== currentProblem()) firstEdit = undefined;
+  }
+
+  return { setLog, resetEdits, hasEditor: () => Boolean(readEditor()) };
 })();

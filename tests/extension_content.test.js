@@ -106,7 +106,7 @@ function loadContent({
     browser,
     document,
     window,
-    practiceCapture: { setLog(_, snapshot) { fallbackSnapshot = snapshot; } },
+    practiceCapture: { resetEdits() {}, setLog(_, snapshot) { fallbackSnapshot = snapshot; } },
     clearTimeout,
     console,
     setInterval(callback) {
